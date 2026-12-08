@@ -193,29 +193,28 @@ object Csv {
         return EItem("TEXT", cell)
     }
 
-    private fun esc(s: String): String =
-        if (s.any { it == '\t' || it == '\n' || it == '\r' || it == '"' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
+    /** Escape one CSV field (RFC 4180): quote if it contains comma, quote, CR or LF; "" = quote. */
+    private fun csvEsc(s: String): String =
+        if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
 
-    fun build(cards: List<List<String>>): String {
+    /** Build RFC 4180 CSV text (comma separated). No header row, so it round-trips with the CSV import. */
+    fun buildCsv(cards: List<List<String>>): String {
         val n = (cards.maxOfOrNull { it.size } ?: 2).coerceIn(2, 5)
         val sb = StringBuilder()
-        sb.append((1..n).joinToString("\t") { "Face$it" }).append("\n")
         for (c in cards) {
-            sb.append((0 until n).joinToString("\t") { esc(c.getOrElse(it) { "" }) }).append("\n")
+            sb.append((0 until n).joinToString(",") { csvEsc(c.getOrElse(it) { "" }) }).append("\r\n")
         }
         return sb.toString()
     }
 
-    const val TEMPLATE = "Face1\tFace2\tFace3\tFace4\tFace5"
+    suspend fun deckCsv(dao: AppDao, deckId: Long): String = fromItemsCsv(dao.deckItems(deckId))
 
-    suspend fun deckTsv(dao: AppDao, deckId: Long): String = fromItems(dao.deckItems(deckId))
-
-    suspend fun idsTsv(dao: AppDao, ids: List<Long>): String {
+    suspend fun idsCsv(dao: AppDao, ids: List<Long>): String {
         val items = ids.sorted().chunked(500).flatMap { dao.itemsOf(it) }
-        return fromItems(items)
+        return fromItemsCsv(items)
     }
 
-    fun fromItems(items: List<Item>): String {
+    fun fromItemsCsv(items: List<Item>): String {
         val byCard = items.groupBy { it.cardId }
         val cards = byCard.values.map { list ->
             list.groupBy { it.face }.toSortedMap().values.take(5).map { faceItems ->
@@ -228,6 +227,8 @@ object Csv {
                 }.joinToString("\n")
             }
         }
-        return build(cards)
+        return buildCsv(cards)
     }
+
+    const val CSV_TEMPLATE = "Face1,Face2,Face3,Face4,Face5"
 }
