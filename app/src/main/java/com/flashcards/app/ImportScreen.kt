@@ -2,6 +2,8 @@
 
 package com.flashcards.app
 
+import android.content.Context
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.PickVisualMediaRequest
@@ -16,6 +18,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import java.io.BufferedReader
+import java.io.InputStreamReader
+import java.nio.charset.Charsets
 import androidx.room.withTransaction
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -65,7 +70,7 @@ fun ImportScreen(db: Db, startDeck: Long, text: String, back: () -> Unit) {
     // File picker launcher: OpenDocument for CSV/TSV files
     val filePickerL = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(
-            mimeTypes = mutableListOf("text/csv", "application/csv", "text/tab-separated-values", "application/tab-separated-values")
+            arrayOf("text/csv", "application/csv", "text/tab-separated-values", "application/tab-separated-values")
         )
     ) { uri ->
         if (uri != null) {

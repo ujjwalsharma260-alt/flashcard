@@ -1,5 +1,8 @@
 package com.flashcards.app
 
+import java.nio.charset.Charsets
+import java.util.Locale
+
 object Csv {
     data class Row(val line: Int, val cells: List<String>)
 
@@ -20,7 +23,7 @@ object Csv {
      * For pasted text, count commas and tabs outside quotes and use the more frequent one.
      */
     fun detectDelimiter(ext: String, text: String): Char {
-        val lower = ext.toLowerCase()
+        val lower = ext.toLowerCase(Locale.getDefault())
         if (lower.endsWith(".csv")) return ','
         if (lower.endsWith(".tsv") || lower.endsWith(".txt")) return '\t'
 
@@ -51,6 +54,62 @@ object Csv {
     fun parse(input: String): List<Row> {
         // Strip BOM
         val text = if (input.startsWith("\uFEFF")) input.removePrefix("\uFEFF") else input
+
+        val rows = ArrayList<Row>()
+        var cells = ArrayList<String>()
+        val sb = StringBuilder()
+        var inQ = false
+        var line = 1
+        var rowLine = 1
+
+        fun endField() {
+            cells.add(sb.toString())
+            sb.setLength(0)
+        }
+        fun endRow() {
+            endField()
+            rows.add(Row(rowLine, cells))
+            cells = ArrayList()
+            rowLine = line
+        }
+
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (inQ) {
+                if (c == '"') {
+                    if (i + 1 < text.length && text[i + 1] == '"') {
+                        sb.append('"')
+                        i++
+                    } else {
+                        inQ = false
+                    }
+                } else {
+                    // Preserve line breaks and commas inside quoted fields
+                    if (c == '\n') line++
+                    if (c == '\r') {
+                        // ignore CR, but count line
+                    } else {
+                        sb.append(c)
+                    }
+                }
+            } else if (c == '"' && sb.isEmpty()) {
+                // Starting a quoted field
+                inQ = true
+            } else if (c == ',') {
+                endField()
+            } else if (c == '\n') {
+                line++
+                endRow()
+            } else if (c == '\r') {
+                // ignore
+            } else {
+                sb.append(c)
+            }
+            i++
+        }
+        if (sb.isNotEmpty() || cells.isNotEmpty()) endRow()
+        return rows
 
         val rows = ArrayList<Row>()
         var cells = ArrayList<String>()
