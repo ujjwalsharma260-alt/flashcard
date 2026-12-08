@@ -1,6 +1,5 @@
 package com.flashcards.app
 
-import java.nio.charset.Charsets
 import java.util.Locale
 
 object Csv {
@@ -18,16 +17,15 @@ object Csv {
     )
 
     /**
-     * Detect delimiter from file extension.
-     * .csv -> comma, .tsv/.txt -> tab.
+     * Picks the column separator.
+     * A .csv file always uses a comma; .tsv / .txt use a tab.
      * For pasted text, count commas and tabs outside quotes and use the more frequent one.
      */
     fun detectDelimiter(ext: String, text: String): Char {
-        val lower = ext.toLowerCase(Locale.getDefault())
+        val lower = ext.lowercase(Locale.ROOT)
         if (lower.endsWith(".csv")) return ','
         if (lower.endsWith(".tsv") || lower.endsWith(".txt")) return '\t'
 
-        // Pasted text: count commas and tabs outside quotes
         val commaCount = countOutsideQuotes(text, ',')
         val tabCount = countOutsideQuotes(text, '\t')
         return if (commaCount >= tabCount) ',' else '\t'
@@ -37,23 +35,20 @@ object Csv {
     private fun countOutsideQuotes(text: String, ch: Char): Int {
         var inQ = false
         var count = 0
-        for (c in text.codePoints()) {
-            val ch2 = codePointToChar(c)
-            if (ch2 == '"') inQ = !inQ
-            else if (!inQ && ch2 == ch) count++
+        for (c in text) {
+            if (c == '"') inQ = !inQ
+            else if (!inQ && c == ch) count++
         }
         return count
     }
 
-    private fun codePointToChar(c: Int): Char {
-        // Simplified: assume BMP characters only
-        return if (c < 0x10000) toChar(c) else '?'
-    }
-
-    /** RFC 4180 CSV parser: comma delimiter, quoted fields, "" = escaped quote. */
-    fun parse(input: String): List<Row> {
-        // Strip BOM
-        val text = if (input.startsWith("\uFEFF")) input.removePrefix("\uFEFF") else input
+    /**
+     * RFC 4180 CSV parser: comma delimiter, quoted fields, "" = escaped quote.
+     * Field separator is [delim] (comma for CSV, tab for TSV). Line breaks and
+     * commas inside quoted fields are preserved. A leading BOM is stripped.
+     */
+    fun parse(input: String, delim: Char = ','): List<Row> {
+        val text = input.removePrefix("\uFEFF")
 
         val rows = ArrayList<Row>()
         var cells = ArrayList<String>()
@@ -87,78 +82,17 @@ object Csv {
                 } else {
                     // Preserve line breaks and commas inside quoted fields
                     if (c == '\n') line++
-                    if (c == '\r') {
-                        // ignore CR, but count line
-                    } else {
-                        sb.append(c)
-                    }
+                    if (c != '\r') sb.append(c)
                 }
             } else if (c == '"' && sb.isEmpty()) {
-                // Starting a quoted field
                 inQ = true
-            } else if (c == ',') {
+            } else if (c == delim) {
                 endField()
             } else if (c == '\n') {
                 line++
                 endRow()
             } else if (c == '\r') {
-                // ignore
-            } else {
-                sb.append(c)
-            }
-            i++
-        }
-        if (sb.isNotEmpty() || cells.isNotEmpty()) endRow()
-        return rows
-
-        val rows = ArrayList<Row>()
-        var cells = ArrayList<String>()
-        val sb = StringBuilder()
-        var inQ = false
-        var line = 1
-        var rowLine = 1
-
-        fun endField() {
-            cells.add(sb.toString())
-            sb.setLength(0)
-        }
-        fun endRow() {
-            endField()
-            rows.add(Row(rowLine, cells))
-            cells = ArrayList()
-            rowLine = line
-        }
-
-        var i = 0
-        while (i < text.length) {
-            val c = text[i]
-            if (inQ) {
-                if (c == '"') {
-                    if (i + 1 < text.length && text[i + 1] == '"') {
-                        sb.append('"')
-                        i++
-                    } else {
-                        inQ = false
-                    }
-                } else {
-                    // Preserve line breaks and commas inside quoted fields
-                    if (c == '\n') line++
-                    if (c == '\r') {
-                        // ignore CR, but count line
-                    } else {
-                        sb.append(c)
-                    }
-                }
-            } else if (c == '"' && sb.isEmpty()) {
-                // Starting a quoted field
-                inQ = true
-            } else if (c == ',') {
-                endField()
-            } else if (c == '\n') {
-                line++
-                endRow()
-            } else if (c == '\r') {
-                // ignore
+                // ignore CR
             } else {
                 sb.append(c)
             }
@@ -168,35 +102,31 @@ object Csv {
         return rows
     }
 
-    /** Replace Tab+ext{ with \text{ and Tab+imes with \times (only if Tab+imes appears in text) */
+    /** Replace Tab + "ext{" with "\text{" and Tab + "imes" with "\times" (only if Tab + "imes" appears). */
     fun replaceSpecialTabs(text: String): String {
-        // Check if Tab+imes pattern appears anywhere in the text
+        // Check whether the Tab + "imes" pattern appears anywhere.
         var tabImesAppears = false
         var i = 0
         while (i < text.length - 1) {
-            if (text[i] == '\t' && text.substring(i + 1, min(i + 5, text.length)) == "imes") {
+            if (text[i] == '\t' && text.substring(i + 1, minOf(i + 5, text.length)) == "imes") {
                 tabImesAppears = true
                 break
             }
             i++
         }
 
-        // Build result, checking for Tab followed by ext{ or imes
         val result = StringBuilder()
         i = 0
         while (i < text.length) {
             val c = text[i]
             if (c == '\t' && i + 1 < text.length) {
-                val next = text[i + 1]
-                if (next == 'e' && i + 4 < text.length && text.substring(i + 1, i + 5) == "ext{") {
-                    // Tab immediately followed by "ext{" -> replace with \text{
+                if (text.substring(i + 1, minOf(i + 5, text.length)) == "ext{") {
                     result.append("\\text{")
-                    i += 5 // skip "ext{"
+                    i += 5
                     continue
-                } else if (next == 'i' && tabImesAppears && i + 4 < text.length && text.substring(i + 1, i + 5) == "imes") {
-                    // Tab immediately followed by "imes" -> replace with \times (only if Tab+imes appears in text)
+                } else if (tabImesAppears && text.substring(i + 1, minOf(i + 5, text.length)) == "imes") {
                     result.append("\\times")
-                    i += 5 // skip "imes"
+                    i += 5
                     continue
                 }
             }
@@ -206,22 +136,34 @@ object Csv {
         return result.toString()
     }
 
-    /** Analyze rows: skip header (default off for CSV), skip empty rows, validate column count 2-5. */
+    private val headerWords = Regex(
+        "^(face\\s*\\d|side\\s*\\d|question|answer|front|back|hint|explanation|example|formula|term|definition|notes?|diagram|q|a|prompt|response|topic|concept|meaning)$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun looksLikeHeader(r: Row): Boolean {
+        val filled = r.cells.filter { it.isNotBlank() }
+        return filled.isNotEmpty() && filled.all { headerWords.matches(it.trim()) }
+    }
+
+    /** Header test that skips empty/format noise rows above the header. */
+    fun looksLikeHeader(rows: List<Row>): Boolean =
+        rows.firstOrNull { row -> row.cells.any { it.isNotBlank() } }?.let { looksLikeHeader(it) } ?: false
+
+    /**
+     * Analyze rows: skip fully empty rows, validate 2 to 5 columns.
+     * For CSV the header is not imported unless [skipHeader] is true.
+     */
     fun analyze(rows: List<Row>, skipHeader: Boolean = false): Analysis {
         val cards = ArrayList<List<String>>()
         val bad = ArrayList<BadRow>()
         var maxCols = 2
-        var ignored = 0
         var headerPending = skipHeader
 
         rows.forEach { r ->
             val cells = r.cells.map { it.trim() }
-            // Skip fully empty rows
+            // Skip fully empty rows.
             if (cells.all { it.isEmpty() }) return@forEach
-            // Skip noise (code fences, table rules)
-            val filled = cells.map { it.trim() }.filter { it.isNotEmpty() }
-            if (filled.isEmpty()) return@forEach
-            // Check if first row looks like header (only if skipHeader is true)
             if (headerPending) {
                 headerPending = false
                 return@forEach
@@ -229,7 +171,7 @@ object Csv {
             var n = cells.size
             while (n > 0 && cells[n - 1].isEmpty()) n--
             if (n < 2) {
-                bad.add(BadRow(r.line, "Only ${n} column(s) (a card needs 2 to 5 columns separated by comma or Tab)", cells))
+                bad.add(BadRow(r.line, "Only $n column(s) (a card needs 2 to 5 columns)", cells))
             } else if (n > 5) {
                 bad.add(BadRow(r.line, "More than 5 columns", cells))
             } else {
@@ -237,7 +179,7 @@ object Csv {
                 maxCols = maxOf(maxCols, minOf(n, 5))
             }
         }
-        return Analysis(cards, bad, maxCols, ignored)
+        return Analysis(cards, bad, maxCols, ignored = 0)
     }
 
     /** A cell that is entirely $$...$$ becomes an editable formula item; anything else is kept exactly as text. */
