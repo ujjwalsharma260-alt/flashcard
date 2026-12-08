@@ -109,8 +109,9 @@ fun ImportScreen(db: Db, startDeck: Long, text: String, back: () -> Unit) {
             Spacer(Modifier.height(4.dp))
 
             if (useFile) {
-                if (fileUri != null) {
-                    val displayName = fileUri.lastPathSegment ?: "file"
+                val pickedUri = fileUri
+                if (pickedUri != null) {
+                    val displayName = pickedUri.lastPathSegment ?: "file"
                     Text("File: $displayName", style = MaterialTheme.typography.bodySmall)
                 }
                 OutlinedButton(onClick = {
