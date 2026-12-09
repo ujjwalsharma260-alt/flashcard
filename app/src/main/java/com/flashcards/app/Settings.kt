@@ -28,6 +28,7 @@ object AppSettings {
     var accent by mutableStateOf(0L)     // 0L = auto; else ARGB
 
     var sessionSize by mutableStateOf(20)
+    var newPerDay by mutableStateOf(20)
     var retryMissed by mutableStateOf(true)
     var carryOver by mutableStateOf(true)
     var carryPercent by mutableStateOf(25)
@@ -51,6 +52,7 @@ object AppSettings {
         intensity = p.getInt("intensity", 70)
         accent = p.getLong("accent", 0L)
         sessionSize = p.getInt("sessionSize", 20)
+        newPerDay = p.getInt("newPerDay", 20)
         retryMissed = p.getBoolean("retryMissed", true)
         carryOver = p.getBoolean("carryOver", true)
         carryPercent = p.getInt("carryPercent", 25)
@@ -69,6 +71,7 @@ object AppSettings {
             .putInt("base", base).putInt("style", style)
             .putInt("intensity", intensity).putLong("accent", accent)
             .putInt("sessionSize", sessionSize).putBoolean("retryMissed", retryMissed)
+            .putInt("newPerDay", newPerDay)
             .putBoolean("carryOver", carryOver).putInt("carryPercent", carryPercent)
             .putBoolean("streakBonus", streakBonus).putInt("streakN", streakN)
             .putFloat("streakMult", streakMult).putInt("flipStyle", flipStyle)
@@ -79,7 +82,7 @@ object AppSettings {
 
     fun reset() {
         base = 0; style = 0; intensity = 70; accent = 0L
-        sessionSize = 20; retryMissed = true; carryOver = true; carryPercent = 25
+        sessionSize = 20; newPerDay = 20; retryMissed = true; carryOver = true; carryPercent = 25
         streakBonus = true; streakN = 3; streakMult = 1.5f; flipStyle = 1; ratingStyle = 0; showBorder = true
         cardTheme = 0
     }
@@ -188,8 +191,15 @@ fun SettingsContent() {
         }
 
         Section(
+            "New cards per day",
+            "How many brand-new cards can join your sets each day. Due cards always come first. If you reach the limit, new cards wait until tomorrow."
+        ) {
+            Choices(listOf("10" to 10, "20" to 20, "30" to 30, "50" to 50, "Unlimited" to 0), s.newPerDay) { v -> changed { s.newPerDay = v } }
+        }
+
+        Section(
             "How you answer",
-            "Swipe: UP = Easy (double tick), LEFT = Good (single tick), DOWN = Again (cross), RIGHT = go back one card.\n" +
+            "Swipe: UP = Good (single tick), LEFT = Good too, DOWN = Again (cross), RIGHT = go back one card.\n" +
                 "Buttons: four buttons appear on the last face: Again, Hard, Good, Easy."
         ) {
             Choices(listOf("Swipe" to 0, "Buttons" to 1), s.ratingStyle) { v -> changed { s.ratingStyle = v } }

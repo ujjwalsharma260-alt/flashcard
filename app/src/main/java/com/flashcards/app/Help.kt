@@ -81,10 +81,10 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "Tap a deck on the first screen and you start studying at once. You see the question on a black card.\n\n" +
         "TAP the card (or the little card icon at the bottom) to turn it and see the next face.\n" +
         "On the LAST face, swipe:\n" +
-        "UP = I knew it (correct). The card comes back later, after a longer time.\n" +
-        "DOWN = I missed it (incorrect). The card comes back soon, and again in this set until you get it right.\n" +
-        "RIGHT = go to the next card without answering.\n" +
-        "LEFT = go back one step. If you just answered a card by mistake, this undoes that answer.\n\n" +
+        "UP = Good. You knew it, so the card comes back later.\n" +
+        "LEFT = Good too (same as up).\n" +
+        "DOWN = Again. You missed it, so the card comes back soon, and again in this set until you get it right.\n" +
+        "RIGHT = go back to the card before. It does not change your answer.\n\n" +
         "If a card still has faces you have not seen, swiping up or down just turns the card first.\n" +
         "At the bottom you see how far you are (3 of 112), your accuracy (Correct: 100%) and your streak. " +
         "The bookmark and star icons mark the card you are looking at.\n\n" +
@@ -112,7 +112,8 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "Example: you answer a card Good three times in a row. The app thinks: you know this well! " +
         "It makes the waiting time longer, for example 10 days becomes 15 days. So the card shows up less often.\n" +
         "If you press Again, the streak goes back to zero.\n" +
-        "You can change how many in a row (2 to 5) and how much longer (x1.25, x1.5, x2), or turn it off.",
+        "You can change how many in a row (2 to 5) and how much longer (x1.25, x1.5, x2), or turn it off. " +
+        "The bonus is added only once when you reach the chosen number, and a card never waits more than 180 days.",
 
     "12. Bookmark, Favourite, Suspend: what is the difference?" to
         "BOOKMARK (the little flag, top of the card editor): use it for cards you want to practise quickly. Example: cards for tomorrow's test. " +
@@ -121,7 +122,7 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "SUSPEND (three dots in the editor): hides a card from studying without deleting it. Example: a card with a mistake you will fix later. " +
         "Un-suspend it any time. It keeps its history.\n\n" +
         "Other buttons on the deck page: Weak (cards you often get wrong) and Missed today (cards you pressed Again on today).\n" +
-        "Note: when you study cards outside their normal time (like Bookmarked), the app counts your right and wrong answers but does not change their schedule.",
+        "Note: even when you study cards outside their normal time (like Bookmarked), pressing Again still changes the schedule, so the card comes back sooner. Learning cards also keep moving forward.",
 
     "13. Searching and filters" to
         "Type in the search box. Plain words look inside all faces, formulas, tags and deck names.\n\n" +
@@ -161,6 +162,7 @@ private val helpSections: List<Pair<String, String>> = listOf(
     "17. Settings" to
         "Open the three dots on the first screen, then Settings (or tap the gear while studying). Everything can be switched on or off:\n\n" +
         "Cards per study set - 10, 20, 30, 50 or All.\n" +
+        "New cards per day - 10, 20, 30, 50 or Unlimited. How many brand-new cards can join your sets each day; due cards always come first.\n" +
         "Repeat missed cards in the same set - missed cards come back until you get them right.\n" +
         "Bring missed cards back in later sets - older missed cards mix into new sets (10%, 25% or 40%).\n" +
         "Reward correct streaks - right several times in a row means longer waiting.\n" +
@@ -176,7 +178,14 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "Paste image says there is no image: copy the screenshot again, or use + Image.\n" +
         "Cannot record: check the microphone is allowed in your phone settings for this app.\n" +
         "A card is missing from Study: it may be suspended, or not due yet. Search for it and check its label.\n" +
-        "Before big changes, always do Export backup first."
+        "Before big changes, always do Export backup first.",
+
+    "19. Cards you keep forgetting (leeches)" to
+        "If you press Again on the same card 8 times, the app thinks: this one is really hard. " +
+        "It puts the card to sleep (suspends it) and adds the tag #leech.\n\n" +
+        "A sleeping card does not appear in normal study, but it is not deleted. Search for #leech to find it. " +
+        "Make the card shorter or clearer, then un-suspend it with the three dots in the card editor.\n\n" +
+        "Tip: a card you keep forgetting often needs to be split into two smaller cards."
 )
 
 private fun highlight(text: String, q: String, bg: Color, fg: Color): AnnotatedString {

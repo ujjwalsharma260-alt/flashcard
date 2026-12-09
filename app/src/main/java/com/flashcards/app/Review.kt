@@ -336,25 +336,32 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
         val cd = curCard() ?: return
         val c = cd.first
         val now = System.currentTimeMillis()
-        val onSchedule = c.state == 0 || c.due <= now
+        val onSchedule = c.state == 0 || c.state == 1 || c.state == 3 || c.due <= now || rating == 0
         val n = if (onSchedule) {
             Scheduler.next(c, rating, now, if (AppSettings.streakBonus) AppSettings.streakN else 0, AppSettings.streakMult.toDouble())
         } else {
             Scheduler.statsOnly(c, rating, now)
+        }
+        if (c.suspended == 0 && n.suspended == 1) {
+            toast(ctx, "Card suspended: you keep forgetting it. Try rewriting it.")
         }
         val job = scope.async {
             dao.updateCard(n)
             dao.log(ReviewLog(cardId = c.id, time = now, rating = rating, interval = n.interval))
         }
         val wrong = rating == 0
-        val again = wrong && AppSettings.retryMissed
-        history = (history + Undo(1, pos, c, job, again, missed, correctCnt, wrongCnt, streak)).takeLast(200)
+        // A card that just became a leech is suspended, so do not bring it back again.
+        val again = wrong && AppSettings.retryMissed && n.suspended == 0
+        // Learning/Relearning cards answered Hard/Good/Easy come back later in this same set.
+        val learning = !wrong && (n.state == 1 || n.state == 3)
+        val appended = again || learning
+        history = (history + Undo(1, pos, c, job, appended, missed, correctCnt, wrongCnt, streak)).takeLast(200)
         cache[c.id] = Pair(n, cd.second)
         if (wrong) { missed = missed + c.id; wrongCnt += 1; streak = 0 } else { correctCnt += 1; streak += 1 }
         if (speedActive) {
             if (wrong) speedWrong += 1 else speedCorrect += 1
         }
-        val newOrder = if (again) o + c.id else o
+        val newOrder = if (appended) o + c.id else o
         val newAns = answered + pos
         order = newOrder
         answered = newAns
@@ -506,7 +513,7 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                 val cd = curCard()
                 val isLast = cd == null || face >= cd.second.lastIndex
                 if (!isLast) { springBack(); advance() }
-                else if (dy < 0) rateAndFly(0, 3, 2) else rateAndFly(1, 0, 3)
+                else if (dy < 0) rateAndFly(0, 2, 2) else rateAndFly(1, 0, 3)
             } else {
                 springBack()
             }
@@ -520,7 +527,7 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
 
         if (AppSettings.ratingStyle == 0 && vertical && abs(dy) > thr) {
             if (!isLast) { springBack(); advance() }
-            else if (dy < 0) rateAndFly(0, 3, 2) else rateAndFly(1, 0, 3)
+            else if (dy < 0) rateAndFly(0, 2, 2) else rateAndFly(1, 0, 3)
         } else if (!vertical && abs(dx) > thr) {
             if (dx > 0) {
                 navAnim(false)
@@ -861,7 +868,7 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                     Text("How to study", color = Color.White, fontSize = 26.sp)
                     Spacer(Modifier.height(16.dp))
                     Text(
-                        "Tap the card to turn it.\n\n⬆  Swipe UP: Easy  ✓✓\n⬅  Swipe LEFT: Good  ✓\n⬇  Swipe DOWN: Again  ✗\n➡  Swipe RIGHT: go back\n\n" +
+                        "Tap the card to turn it.\n\n⬆  Swipe UP: Good  ✓\n⬅  Swipe LEFT: Good  ✓\n⬇  Swipe DOWN: Again  ✗\n➡  Swipe RIGHT: go back\n\n" +
                             "On a card with several faces, swipe up or left only turns it until you reach the last face.",
                         color = Color(0xFFD8D8DE), fontSize = 17.sp, textAlign = TextAlign.Center
                     )
