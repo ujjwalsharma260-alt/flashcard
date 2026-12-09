@@ -3,6 +3,7 @@
 package com.flashcards.app
 
 import android.content.Context
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -201,6 +202,10 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
     var browseMode by remember { mutableStateOf(0) }
     var browseDelay by remember { mutableStateOf(6) }
     var browseRemaining by remember { mutableStateOf(0) }
+
+    var scrollMode by remember { mutableStateOf(false) }
+    LaunchedEffect(pos, face) { scrollMode = false }
+    BackHandler(enabled = scrollMode) { scrollMode = false }
 
     LaunchedEffect(iconTrigger) {
         if (iconTrigger == 0) return@LaunchedEffect
@@ -715,7 +720,8 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                         }
                         Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                             Box(Modifier.then(if (hasText || !visuals) Modifier.weight(1f) else Modifier.height(1.dp)).fillMaxWidth()) {
-                                FaceView(textItems.map { it.type to it.data }, faceDark, Modifier.fillMaxSize())
+                                FaceView(textItems.map { it.type to it.data }, faceDark,
+                                    scrollable = scrollMode, modifier = Modifier.fillMaxSize())
                             }
                             if (visuals) {
                                 if (!hasText && imgs.isEmpty() && inks.size == 1) {
@@ -743,43 +749,57 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                             if (gAmt > 0f) drawRect(Color(0xFF4CAF50).copy(alpha = gAmt), size = size)
                             if (rAmt > 0f) drawRect(Color(0xFFEF5350).copy(alpha = rAmt), size = size)
                         })
-                        // Drag gesture layer (on top so it receives all input)
-                        Box(
-                            Modifier.matchParentSize()
-                                .pointerInput(pos, face) {
-                                    detectTapGestures(
-                                        onTap = { advance() },
-                                        onLongPress = { if (imgs.isNotEmpty()) zoom = imgs[0].data }
-                                    )
-                                }
-                                .pointerInput(pos, face) {
-                                    var dx = 0f
-                                    var dy = 0f
-                                    var locked = 0
-                                    detectDragGestures(
-                                        onDragStart = { dx = offX.value; dy = offY.value; locked = 0 },
-                                        onDrag = { change, amt ->
-                                            if (!busy) {
-                                                change.consume()
-                                                if (locked == 0) {
-                                                    if (abs(amt.x) > 2f || abs(amt.y) > 2f) {
-                                                        locked = if (abs(amt.x) > abs(amt.y)) 1 else 2
+                        if (scrollMode) {
+                            // Done pill, drawn on top of the WebView, which now receives touches
+                            Box(
+                                Modifier.align(Alignment.TopEnd).padding(10.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(cardFg.copy(alpha = 0.15f))
+                                    .clickable { scrollMode = false }
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) { Text("Done", color = cardFg, fontSize = 14.sp) }
+                        } else {
+                            // Drag gesture layer (on top so it receives all input)
+                            Box(
+                                Modifier.matchParentSize()
+                                    .pointerInput(pos, face) {
+                                        detectTapGestures(
+                                            onTap = { advance() },
+                                            onLongPress = {
+                                                if (imgs.isNotEmpty()) zoom = imgs[0].data
+                                                else if (hasText) scrollMode = true
+                                            }
+                                        )
+                                    }
+                                    .pointerInput(pos, face) {
+                                        var dx = 0f
+                                        var dy = 0f
+                                        var locked = 0
+                                        detectDragGestures(
+                                            onDragStart = { dx = offX.value; dy = offY.value; locked = 0 },
+                                            onDrag = { change, amt ->
+                                                if (!busy) {
+                                                    change.consume()
+                                                    if (locked == 0) {
+                                                        if (abs(amt.x) > 2f || abs(amt.y) > 2f) {
+                                                            locked = if (abs(amt.x) > abs(amt.y)) 1 else 2
+                                                        }
+                                                    }
+                                                    if (locked == 1) {
+                                                        dx += amt.x
+                                                        scope.launch { offX.snapTo(dx) }
+                                                    } else if (locked == 2) {
+                                                        dy += amt.y
+                                                        scope.launch { offY.snapTo(dy) }
                                                     }
                                                 }
-                                                if (locked == 1) {
-                                                    dx += amt.x
-                                                    scope.launch { offX.snapTo(dx) }
-                                                } else if (locked == 2) {
-                                                    dy += amt.y
-                                                    scope.launch { offY.snapTo(dy) }
-                                                }
-                                            }
-                                        },
-                                        onDragEnd = { release() },
-                                        onDragCancel = { springBack() }
-                                    )
-                                }
-                        )
+                                            },
+                                            onDragEnd = { release() },
+                                            onDragCancel = { springBack() }
+                                        )
+                                    }
+                            )
+                        }
                     }
                     auds.forEach { AudioPlayButton(it.data) }
                     if (AppSettings.ratingStyle == 1 && isLast) {
@@ -869,6 +889,7 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                     Spacer(Modifier.height(16.dp))
                     Text(
                         "Tap the card to turn it.\n\n⬆  Swipe UP: Good  ✓\n⬅  Swipe LEFT: Good  ✓\n⬇  Swipe DOWN: Again  ✗\n➡  Swipe RIGHT: go back\n\n" +
+                            "Long text? Hold your finger on the card, then scroll. Tap Done when finished.\n\n" +
                             "On a card with several faces, swipe up or left only turns it until you reach the last face.",
                         color = Color(0xFFD8D8DE), fontSize = 17.sp, textAlign = TextAlign.Center
                     )

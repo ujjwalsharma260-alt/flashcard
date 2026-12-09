@@ -51,7 +51,7 @@ private const val SHELL =
         "<link rel='stylesheet' href='katex/katex.min.css'>" +
         "<script src='katex/katex.min.js'></script><script src='katex/auto-render.min.js'></script>" +
         "<script src='katex/shell.js'></script>" +
-        "<style>html,body{margin:0;height:100%;background:transparent}" +
+        "<style>html,body{margin:0;height:100%;overflow:hidden;background:transparent}" +
         "body{display:flex;font-family:sans-serif;font-size:21px;text-align:center;overflow-wrap:anywhere}" +
         "#c{margin:auto;padding:14px;max-width:100%}" +
         ".i{margin:10px 0;white-space:pre-wrap}" +
@@ -62,11 +62,12 @@ private class Holder {
     var ready = false
     var pending: String? = null
     var last: String? = null
+    var scroll = false
 }
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun FaceView(items: List<Pair<String, String>>, dark: Boolean, modifier: Modifier = Modifier) {
+fun FaceView(items: List<Pair<String, String>>, dark: Boolean, modifier: Modifier = Modifier, scrollable: Boolean = false) {
     val payload = remember(items, dark) { "setContent(" + JSONObject.quote(bodyHtml(items)) + "," + (if (dark) "1" else "0") + ")" }
     AndroidView(
         modifier = modifier,
@@ -95,6 +96,10 @@ fun FaceView(items: List<Pair<String, String>>, dark: Boolean, modifier: Modifie
             if (h.ready && h.last != payload) {
                 h.last = payload
                 wv.evaluateJavascript(payload, null)
+            }
+            if (h.ready && h.scroll != scrollable) {
+                h.scroll = scrollable
+                wv.evaluateJavascript("setScroll(" + scrollable + ")", null)
             }
         }
     )

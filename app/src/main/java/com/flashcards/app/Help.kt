@@ -88,6 +88,8 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "If a card still has faces you have not seen, swiping up or down just turns the card first.\n" +
         "At the bottom you see how far you are (3 of 112), your accuracy (Correct: 100%) and your streak. " +
         "The bookmark and star icons mark the card you are looking at.\n\n" +
+        "Is a card very long? Hold your finger on the card for a moment. A Done button appears, and you can drag the text up and down " +
+        "like a web page. Example: a long definition that does not fit on the card. Tap Done when you have finished, and swiping works again.\n\n" +
         "Do you prefer four buttons? Tap the gear and choose How you answer: Buttons. Then Again, Hard, Good and Easy appear: " +
         "AGAIN = missed it, HARD = difficult, GOOD = normal, EASY = too easy.\n\n" +
         "Is the app adaptive? Yes. Every card has its own difficulty score. Missing a card lowers it, so the card comes back sooner. " +
