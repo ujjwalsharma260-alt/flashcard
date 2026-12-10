@@ -450,8 +450,16 @@ fun DeckScreen(
                                 )
                             }
                         }
+                        Text(
+                            "Study = spaced repetition. Quick read = every card, in order, no scheduling.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                         Button(onClick = { study(0) }, enabled = ready > 0, modifier = Modifier.fillMaxWidth()) {
                             Text("Study  (" + (if (setSize in 1 until ready) setSize else ready) + " cards)")
+                        }
+                        OutlinedButton(onClick = { study(5) }, enabled = (info?.total ?: 0) > 0, modifier = Modifier.fillMaxWidth()) {
+                            Text("📖 Quick read: all cards in order")
                         }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             OutlinedButton(onClick = { study(1) }, enabled = (counts?.bookmarked ?: 0) > 0) { Text("🔖 Bookmarked (${counts?.bookmarked ?: 0})") }

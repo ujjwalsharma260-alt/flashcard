@@ -156,6 +156,7 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
     val screenH = with(dens) { config.screenHeightDp.dp.toPx() }
     val thr = with(dens) { 56.dp.toPx() }
     val anim = remember { animationsOn(ctx) }
+    val quick = mode == 5
 
     var order by remember { mutableStateOf<List<Long>?>(null) }
     var answered by remember { mutableStateOf(setOf<Int>()) }
@@ -336,7 +337,19 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
         }
     }
 
+    /** Quick read: move to the next card in order. Writes nothing to the database. */
+    fun quickNext() {
+        val o = order ?: return
+        history = (history + Undo(1, pos, null, null, false, missed, correctCnt, wrongCnt, streak)).takeLast(200)
+        answered = answered + pos
+        // Linear order, so Previous then Next returns to the same card.
+        val np = if (pos + 1 < o.size) pos + 1 else -1
+        if (np >= 0) { pos = np; face = 0 }
+        persist()
+    }
+
     fun answer(rating: Int) {
+        if (quick) { quickNext(); return }
         val o = order ?: return
         val cd = curCard() ?: return
         val c = cd.first
@@ -514,11 +527,15 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
         if (speedActive || browseActive) {
             val dx = offX.value
             val dy = offY.value
-            if (abs(dy) > abs(dx) && abs(dy) > thr) {
-                val cd = curCard()
-                val isLast = cd == null || face >= cd.second.lastIndex
+            val cd = curCard()
+            val isLast = cd == null || face >= cd.second.lastIndex
+            if (quick && abs(dy) <= abs(dx) && abs(dx) > thr) {
+                if (!isLast) { springBack(); advance() } else if (dx < 0) rateAndFly(2, 2, 0) else springBack()
+            } else if (abs(dy) > abs(dx) && abs(dy) > thr) {
                 if (!isLast) { springBack(); advance() }
-                else if (dy < 0) rateAndFly(0, 2, 2) else rateAndFly(1, 0, 3)
+                else if (quick) {
+                    if (dy < 0) rateAndFly(0, 2, 0) else { springBack(); goBack() }
+                } else if (dy < 0) rateAndFly(0, 2, 2) else rateAndFly(1, 0, 3)
             } else {
                 springBack()
             }
@@ -530,14 +547,18 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
         val isLast = cd == null || face >= cd.second.lastIndex
         val vertical = abs(dy) > abs(dx)
 
-        if (AppSettings.ratingStyle == 0 && vertical && abs(dy) > thr) {
+        if ((AppSettings.ratingStyle == 0 || quick) && vertical && abs(dy) > thr) {
             if (!isLast) { springBack(); advance() }
-            else if (dy < 0) rateAndFly(0, 2, 2) else rateAndFly(1, 0, 3)
+            else if (quick) {
+                if (dy < 0) rateAndFly(0, 2, 0) else { springBack(); goBack() }
+            } else if (dy < 0) rateAndFly(0, 2, 2) else rateAndFly(1, 0, 3)
         } else if (!vertical && abs(dx) > thr) {
             if (dx > 0) {
                 navAnim(false)
             } else {
-                if (AppSettings.ratingStyle == 0) {
+                if (quick) {
+                    if (!isLast) { springBack(); advance() } else rateAndFly(2, 2, 0)
+                } else if (AppSettings.ratingStyle == 0) {
                     if (!isLast) { springBack(); advance() } else rateAndFly(2, 2, 1)
                 } else {
                     navAnim(true)
@@ -610,7 +631,7 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
 
     val o = order
     val cardShape = RoundedCornerShape(28.dp)
-    val titleText = if (mode == 0) "" else listOf("", "Bookmarked", "Favorites", "Weak cards", "Missed today")[mode.coerceIn(0, 4)]
+    val titleText = if (mode == 0) "" else listOf("", "Bookmarked", "Favorites", "Weak cards", "Missed today", "Quick read")[mode.coerceIn(0, 5)]
     val cardTheme = AppSettings.cardTheme
     val cardBg = cardBgOf(cardTheme)
     val cardFg = cardFgOf(cardTheme)
@@ -665,6 +686,12 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                             Spacer(Modifier.height(8.dp))
                         }
                         Button(onClick = { stopSpeedAndBrowse() }) { Text("Finish") }
+                    } else if (quick) {
+                        Text("You read all $setTotal cards 🎉", color = Color.White, fontSize = 24.sp)
+                        Spacer(Modifier.height(20.dp))
+                        Button(onClick = { setNo += 1 }) { Text("Read again from card 1") }
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(onClick = back) { Text("Finish") }
                     } else {
                         Text("Set $setNo complete! 🎉", color = Color.White, fontSize = 24.sp)
                         Spacer(Modifier.height(8.dp))
@@ -804,15 +831,20 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                     auds.forEach { AudioPlayButton(it.data) }
                     if (AppSettings.ratingStyle == 1 && isLast) {
                         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf("Again", "Hard", "Good", "Easy").forEachIndexed { i, l ->
-                                Button(onClick = {
-                                    when (i) {
-                                        0 -> rateAndFly(1, 0, 3)
-                                        1 -> rateAndFly(1, 1, 3)
-                                        2 -> rateAndFly(2, 2, 1)
-                                        else -> rateAndFly(0, 3, 2)
-                                    }
-                                }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text(l) }
+                            if (quick) {
+                                OutlinedButton(onClick = { goBack() }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("‹ Previous") }
+                                Button(onClick = { answer(2) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text("Next ›") }
+                            } else {
+                                listOf("Again", "Hard", "Good", "Easy").forEachIndexed { i, l ->
+                                    Button(onClick = {
+                                        when (i) {
+                                            0 -> rateAndFly(1, 0, 3)
+                                            1 -> rateAndFly(1, 1, 3)
+                                            2 -> rateAndFly(2, 2, 1)
+                                            else -> rateAndFly(0, 3, 2)
+                                        }
+                                    }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(2.dp)) { Text(l) }
+                                }
                             }
                         }
                     }
@@ -850,12 +882,14 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
                         ) {
                             Box(Modifier.size(width = 34.dp, height = 24.dp).border(2.dp, grayText, RoundedCornerShape(5.dp)))
                         }
-                        Column(
-                            Modifier.align(Alignment.CenterEnd).padding(6.dp),
-                            horizontalAlignment = Alignment.End
-                        ) {
-                            Text("Correct: $pct%", color = Color(0xFFD0D0D6), fontSize = 14.sp)
-                            Text("Streak: $streak", color = Color(0xFFD0D0D6), fontSize = 14.sp)
+                        if (!quick) {
+                            Column(
+                                Modifier.align(Alignment.CenterEnd).padding(6.dp),
+                                horizontalAlignment = Alignment.End
+                            ) {
+                                Text("Correct: $pct%", color = Color(0xFFD0D0D6), fontSize = 14.sp)
+                                Text("Streak: $streak", color = Color(0xFFD0D0D6), fontSize = 14.sp)
+                            }
                         }
                     }
                 }
@@ -907,10 +941,12 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
         title = { Text("Card options") },
         text = {
             Column {
-                TextButton(onClick = { showCardMenu = false; showSpeedDialog = true }) {
-                    Text("⏱  Speed game", fontSize = 18.sp)
+                if (!quick) {
+                    TextButton(onClick = { showCardMenu = false; showSpeedDialog = true }) {
+                        Text("⏱  Speed game", fontSize = 18.sp)
+                    }
+                    Spacer(Modifier.height(4.dp))
                 }
-                Spacer(Modifier.height(4.dp))
                 TextButton(onClick = { showCardMenu = false; shuffleSet() }) {
                     Text("🔀  Shuffle cards", fontSize = 18.sp)
                 }

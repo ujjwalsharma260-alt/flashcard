@@ -24,7 +24,7 @@ fun startOfDayMs(daysFromToday: Int): Long {
     return c.timeInMillis
 }
 
-/** Builds one "study set". mode: 0 = due + new, 1 = bookmarked, 2 = favorites, 3 = weak cards, 4 = missed today. */
+/** Builds one "study set". mode: 0 = due + new, 1 = bookmarked, 2 = favorites, 3 = weak cards, 4 = missed today, 5 = quick read (all cards in order). */
 object Session {
     suspend fun build(dao: AppDao, deckId: Long, mode: Int, now: Long): List<Long> {
         val size = AppSettings.sessionSize          // 0 = all
@@ -35,6 +35,8 @@ object Session {
             2 -> dao.favoriteIds(deckId, limit)
             3 -> dao.weakIds(deckId, n, limit)
             4 -> dao.missedIds(deckId, startOfTodayMs(), limit)
+            // Quick read: every card once, in order, with no limits and no scheduling.
+            5 -> dao.allIdsInOrder(deckId)
             else -> {
                 // Daily cap on brand-new cards; due cards always come first.
                 val perDay = AppSettings.newPerDay

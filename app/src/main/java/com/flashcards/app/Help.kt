@@ -187,7 +187,18 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "It puts the card to sleep (suspends it) and adds the tag #leech.\n\n" +
         "A sleeping card does not appear in normal study, but it is not deleted. Search for #leech to find it. " +
         "Make the card shorter or clearer, then un-suspend it with the three dots in the card editor.\n\n" +
-        "Tip: a card you keep forgetting often needs to be split into two smaller cards."
+        "Tip: a card you keep forgetting often needs to be split into two smaller cards.",
+
+    "20. Quick read: all cards in order" to
+        "There are two ways to study a deck.\n\n" +
+        "STUDY = smart spaced repetition. It shows the cards that are due today, plus a few new cards. " +
+        "Your answers change when each card comes back.\n\n" +
+        "QUICK READ = shows ALL cards of the chapter in order, from the first to the last. " +
+        "Nothing is scheduled, nothing comes back, and no card is counted right or wrong. " +
+        "It is like reading the chapter once. Use it to revise quickly before a test.\n\n" +
+        "Swipe UP or LEFT for the next card, swipe DOWN for the previous card, and tap the card to flip it. " +
+        "If you use Buttons instead of swipes, Previous and Next appear at the bottom.\n\n" +
+        "Tip: bookmark the cards you do not know while reading (the flag), then study only those with the Bookmarked button."
 )
 
 private fun highlight(text: String, q: String, bg: Color, fg: Color): AnnotatedString {
