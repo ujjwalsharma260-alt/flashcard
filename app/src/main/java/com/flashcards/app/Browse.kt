@@ -266,28 +266,28 @@ fun HomeScreen(
         onDismissRequest = { showDeckOptions = false },
         title = { Text("Study deck") },
         text = { Column {
-            DropdownMenuItem(onClick = {
+            DropdownMenuItem(text = { Text("Start over") }, onClick = {
                 showDeckOptions = false
                 if (selectedDeckId > 0) {
                     val deckId = selectedDeckId
                     Resume.clear(ctx, deckId, 0)
                     study(deckId, 0)
                 }
-            }) { Text("Start over") }
-            DropdownMenuItem(onClick = {
+            })
+            DropdownMenuItem(text = { Text("Continue from where we left off") }, onClick = {
                 showDeckOptions = false
                 if (selectedDeckId > 0) {
                     val deckId = selectedDeckId
                     study(deckId, 0)
                 }
-            }) { Text("Continue from where we left off") }
-            DropdownMenuItem(onClick = {
+            })
+            DropdownMenuItem(text = { Text("Review all cards in series") }, onClick = {
                 showDeckOptions = false
                 if (selectedDeckId > 0) {
                     val deckId = selectedDeckId
                     study(deckId, 5)
                 }
-            }) { Text("Review all cards in series") }
+            })
         } }
     )
 }
