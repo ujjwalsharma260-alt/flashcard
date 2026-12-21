@@ -131,7 +131,7 @@ fun AppRoot(db: Db, dark: Boolean, theme: Int, onTheme: (Int) -> Unit) {
             is Screen.Home -> HomeScreen(
                 db, theme, onTheme,
                 { stack.add(Screen.DeckS(it)) },
-                { stack.add(Screen.Review(it, 0)) },
+                { id, m -> stack.add(Screen.Review(id, m)) },
                 { q -> stack.add(Screen.DeckS(0L, q)) },
                 { d, c -> stack.add(Screen.Edit(d, c)) },
                 { d, t -> stack.add(Screen.Import(d, t)) },

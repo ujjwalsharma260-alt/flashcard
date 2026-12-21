@@ -505,14 +505,16 @@ private fun ReviewContent(db: Db, deckId: Long, mode: Int, openDeck: () -> Unit,
         busy = true
         scope.launch {
             val dur = if (anim) 280 else 0
-            val tx = (if (forward) 1f else -1f) * screenW
+            // When going backwards (previous card), animate "swipe right" 
+            // by using positive tx so card slides right out instead of left
+            val tx = if (forward) -1f else 1f  // going next: swipe left animation (negative), going previous: swipe right animation (positive)
             coroutineScope {
-                launch { offX.animateTo(tx, tween(dur, easing = swipeEase)) }
+                launch { offX.animateTo(tx * screenW, tween(dur, easing = swipeEase)) }
                 launch { fade.animateTo(0f, tween(dur)) }
             }
             if (forward) navNext() else navPrevKeepRating()
             offY.snapTo(0f)
-            offX.snapTo(-tx * 0.5f)
+            offX.snapTo(-tx * 0.5f * screenW)
             delay(40L)
             coroutineScope {
                 launch { offX.animateTo(0f, tween(if (anim) 260 else 0, easing = swipeEase)) }

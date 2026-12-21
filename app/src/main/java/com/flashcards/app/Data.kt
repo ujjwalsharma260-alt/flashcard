@@ -9,7 +9,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
-@Entity data class Deck(@PrimaryKey(autoGenerate = true) val id: Long = 0, val name: String)
+@Entity
+data class Deck(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    val folder: String = "Uncategorized"
+)
 
 /** state: 0 New, 1 Learning, 2 Review, 3 Relearning */
 @Entity(indices = [Index("deckId"), Index("due")])
@@ -161,14 +166,20 @@ val MIGRATION_3_4 = object : Migration(3, 4) {
     }
 }
 
-@Database(entities = [Deck::class, Flashcard::class, Item::class, ReviewLog::class], version = 4, exportSchema = false)
+val MIGRATION_4_5 = object : Migration(4, 5) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Deck ADD COLUMN folder TEXT NOT NULL DEFAULT 'Uncategorized'")
+    }
+}
+
+@Database(entities = [Deck::class, Flashcard::class, Item::class, ReviewLog::class], version = 5, exportSchema = false)
 abstract class Db : RoomDatabase() {
     abstract fun dao(): AppDao
     companion object {
         @Volatile private var inst: Db? = null
         fun get(ctx: Context): Db = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, Db::class.java, "flashcards.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4).build().also { inst = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { inst = it }
         }
     }
 }

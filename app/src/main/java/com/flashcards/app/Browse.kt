@@ -57,7 +57,7 @@ fun CardRowItem(r: CardRow, selected: Boolean, showDeck: Boolean, onClick: () ->
 @Composable
 fun HomeScreen(
     db: Db, theme: Int, onTheme: (Int) -> Unit,
-    open: (Long) -> Unit, study: (Long) -> Unit, browse: (String) -> Unit, editCard: (Long, Long) -> Unit, importText: (Long, String) -> Unit,
+    open: (Long) -> Unit, study: (Long, Int) -> Unit, browse: (String) -> Unit, editCard: (Long, Long) -> Unit, importText: (Long, String) -> Unit,
     openSettings: () -> Unit, openHelp: () -> Unit, openKolb: () -> Unit
 ) {
     val dao = db.dao()
@@ -77,6 +77,8 @@ fun HomeScreen(
     var menu by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var tileMenu by remember { mutableStateOf(0L) }
+    var showDeckOptions by remember { mutableStateOf(false) }
+    var selectedDeckId by remember { mutableStateOf(0L) }
     var renameTarget by remember { mutableStateOf<DeckInfo?>(null) }
     var deleteTarget by remember { mutableStateOf<DeckInfo?>(null) }
     var renameText by remember { mutableStateOf("") }
@@ -189,7 +191,7 @@ fun HomeScreen(
                 }
                 items(shown, key = { "d${it.id}" }) { d ->
                     AppCard(
-                        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { study(d.id) }, onLongClick = { tileMenu = d.id })
+                        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { selectedDeckId = d.id; showDeckOptions = true }, onLongClick = { tileMenu = d.id })
                     ) {
                         Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
@@ -259,6 +261,34 @@ fun HomeScreen(
             }) { Text("Create") }
         },
         dismissButton = { TextButton(onClick = { dialog = false }) { Text("Cancel") } }
+    )
+    if (showDeckOptions) AlertDialog(
+        onDismissRequest = { showDeckOptions = false },
+        title = { Text("Study deck") },
+        text = { Column {
+            DropdownMenuItem(onClick = {
+                showDeckOptions = false
+                if (selectedDeckId > 0) {
+                    val deckId = selectedDeckId
+                    Resume.clear(ctx, deckId, 0)
+                    study(deckId, 0)
+                }
+            }) { Text("Start over") }
+            DropdownMenuItem(onClick = {
+                showDeckOptions = false
+                if (selectedDeckId > 0) {
+                    val deckId = selectedDeckId
+                    study(deckId, 0)
+                }
+            }) { Text("Continue from where we left off") }
+            DropdownMenuItem(onClick = {
+                showDeckOptions = false
+                if (selectedDeckId > 0) {
+                    val deckId = selectedDeckId
+                    study(deckId, 5)
+                }
+            }) { Text("Review all cards in series") }
+        } }
     )
 }
 
