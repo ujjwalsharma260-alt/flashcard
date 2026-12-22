@@ -288,7 +288,8 @@ fun HomeScreen(
                     study(deckId, 5)
                 }
             })
-        } }
+        } },
+        confirmButton = { TextButton(onClick = { showDeckOptions = false }) { Text("Cancel") } }
     )
 }
 
