@@ -83,7 +83,13 @@ fun HomeScreen(
     var deleteTarget by remember { mutableStateOf<DeckInfo?>(null) }
     var renameText by remember { mutableStateOf("") }
     var csvDeck by remember { mutableStateOf(0L) }
+    var folderText by remember { mutableStateOf("") }
+    var moveTarget by remember { mutableStateOf<DeckInfo?>(null) }
+    var moveFolder by remember { mutableStateOf("") }
     val shown = decks.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }
+    val grouped = shown.groupBy { it.folder.ifBlank { "Uncategorized" } }
+    val folderNames = grouped.keys.sortedBy { it.lowercase() }
+    val hasFolders = folderNames.any { it != "Uncategorized" }
 
     val exportL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri != null) scope.launch {
@@ -113,6 +119,33 @@ fun HomeScreen(
         if (uri != null) scope.launch {
             val ok = try { writeUriText(ctx, uri, Csv.deckCsv(dao, csvDeck)) } catch (e: Exception) { false }
             toast(ctx, if (ok) "CSV exported (text and formulas only; use backup for images and audio)" else "Export failed")
+        }
+    }
+
+    val deckTile: @Composable (DeckInfo) -> Unit = { d ->
+        AppCard(
+            modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { selectedDeckId = d.id; showDeckOptions = true }, onLongClick = { tileMenu = d.id })
+        ) {
+            Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(d.name, style = MaterialTheme.typography.titleLarge)
+                    Text("${d.total} cards  ·  ${d.due + d.fresh} to study  (${d.fresh} new, ${d.due} due)")
+                }
+                Box {
+                    IconButton(onClick = { tileMenu = d.id }) { Icon(Icons.Default.MoreVert, contentDescription = "Deck menu") }
+                    DropdownMenu(expanded = tileMenu == d.id, onDismissRequest = { tileMenu = 0L }) {
+                        DropdownMenuItem(text = { Text("Browse / edit cards") }, onClick = { tileMenu = 0L; open(d.id) })
+                        DropdownMenuItem(text = { Text("Export deck as CSV") }, onClick = {
+                            tileMenu = 0L
+                            csvDeck = d.id
+                            exportDeckCsvL.launch(d.name.replace(Regex("""[\\/:*?"<>|]"""), "_") + ".csv")
+                        })
+                        DropdownMenuItem(text = { Text("Rename") }, onClick = { tileMenu = 0L; renameText = d.name; renameTarget = d })
+                        DropdownMenuItem(text = { Text("Move to folder") }, onClick = { tileMenu = 0L; moveTarget = d; moveFolder = d.folder })
+                        DropdownMenuItem(text = { Text("Delete deck") }, onClick = { tileMenu = 0L; deleteTarget = d })
+                    }
+                }
+            }
         }
     }
 
@@ -164,7 +197,7 @@ fun HomeScreen(
             }
         },
         floatingActionButton = {
-            if (!searchOpen) ExtendedFloatingActionButton(onClick = { name = ""; dialog = true }) { Text("+ Create Deck") }
+            if (!searchOpen) ExtendedFloatingActionButton(onClick = { name = ""; folderText = ""; dialog = true }) { Text("+ Create Deck") }
         }
     ) { pad ->
         Column(Modifier.padding(pad).padding(horizontal = 16.dp)) {
@@ -189,30 +222,15 @@ fun HomeScreen(
                         }
                     }
                 }
-                items(shown, key = { "d${it.id}" }) { d ->
-                    AppCard(
-                        modifier = Modifier.fillMaxWidth().combinedClickable(onClick = { selectedDeckId = d.id; showDeckOptions = true }, onLongClick = { tileMenu = d.id })
-                    ) {
-                        Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text(d.name, style = MaterialTheme.typography.titleLarge)
-                                Text("${d.total} cards  ·  ${d.due + d.fresh} to study  (${d.fresh} new, ${d.due} due)")
-                            }
-                            Box {
-                                IconButton(onClick = { tileMenu = d.id }) { Icon(Icons.Default.MoreVert, contentDescription = "Deck menu") }
-                                DropdownMenu(expanded = tileMenu == d.id, onDismissRequest = { tileMenu = 0L }) {
-                                    DropdownMenuItem(text = { Text("Browse / edit cards") }, onClick = { tileMenu = 0L; open(d.id) })
-                                    DropdownMenuItem(text = { Text("Export deck as CSV") }, onClick = {
-                                        tileMenu = 0L
-                                        csvDeck = d.id
-                                        exportDeckCsvL.launch(d.name.replace(Regex("""[\\/:*?"<>|]"""), "_") + ".csv")
-                                    })
-                                    DropdownMenuItem(text = { Text("Rename") }, onClick = { tileMenu = 0L; renameText = d.name; renameTarget = d })
-                                    DropdownMenuItem(text = { Text("Delete deck") }, onClick = { tileMenu = 0L; deleteTarget = d })
-                                }
-                            }
+                if (hasFolders) {
+                    folderNames.forEach { folder ->
+                        item(key = "h-$folder") {
+                            Text(folder, style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 4.dp, top = 12.dp, bottom = 2.dp))
                         }
+                        items(grouped.getValue(folder), key = { "d${it.id}" }) { d -> deckTile(d) }
                     }
+                } else {
+                    items(shown, key = { "d${it.id}" }) { d -> deckTile(d) }
                 }
                 if (hits.isNotEmpty()) {
                     item { Text("Matching cards", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp)) }
@@ -237,6 +255,27 @@ fun HomeScreen(
             dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } }
         )
     }
+    moveTarget?.let { t ->
+        AlertDialog(
+            onDismissRequest = { moveTarget = null },
+            title = { Text("Move to folder") },
+            text = { Column {
+                OutlinedTextField(moveFolder, { moveFolder = it }, label = { Text("Folder") }, singleLine = true, shape = fieldShape(), colors = fieldColors(), modifier = Modifier.neumorphField(labelled = false))
+                val existing = decks.map { it.folder }.filter { it.isNotBlank() && it != "Uncategorized" }.distinct()
+                if (existing.isNotEmpty()) {
+                    Text("Existing folders", style = MaterialTheme.typography.labelMedium, modifier = Modifier.padding(top = 8.dp))
+                    existing.forEach { f -> TextButton(onClick = { moveFolder = f }) { Text(f) } }
+                }
+            } },
+            confirmButton = {
+                TextButton(onClick = {
+                    scope.launch { dao.setDeckFolder(t.id, moveFolder.trim().ifBlank { "Uncategorized" }) }
+                    moveTarget = null
+                }) { Text("Move") }
+            },
+            dismissButton = { TextButton(onClick = { moveTarget = null }) { Text("Cancel") } }
+        )
+    }
     deleteTarget?.let { t ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
@@ -253,10 +292,14 @@ fun HomeScreen(
     if (dialog) AlertDialog(
         onDismissRequest = { dialog = false },
         title = { Text("New deck") },
-        text = { OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, shape = fieldShape(), colors = fieldColors(), modifier = Modifier.neumorphField()) },
+        text = { Column {
+            OutlinedTextField(name, { name = it }, label = { Text("Name") }, singleLine = true, shape = fieldShape(), colors = fieldColors(), modifier = Modifier.neumorphField())
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(folderText, { folderText = it }, label = { Text("Folder (e.g. Chemistry)") }, singleLine = true, shape = fieldShape(), colors = fieldColors(), modifier = Modifier.neumorphField())
+        } },
         confirmButton = {
             TextButton(onClick = {
-                if (name.isNotBlank()) scope.launch { dao.insertDeck(Deck(name = name.trim())) }
+                if (name.isNotBlank()) scope.launch { dao.insertDeck(Deck(name = name.trim(), folder = folderText.trim().ifBlank { "Uncategorized" })) }
                 dialog = false
             }) { Text("Create") }
         },

@@ -50,7 +50,7 @@ data class Item(
     val cardId: Long, val time: Long, val rating: Int, val interval: Double
 )
 
-data class DeckInfo(val id: Long, val name: String, val total: Int, val due: Int, val fresh: Int)
+data class DeckInfo(val id: Long, val name: String, val total: Int, val due: Int, val fresh: Int, val folder: String)
 data class CardRow(val id: Long, val deckId: Long, val deckName: String, val preview: String?, val tags: String, val fav: Int, val suspended: Int, val state: Int, val due: Long, val bookmark: Int)
 data class StudyCounts(val bookmarked: Int, val favorites: Int, val weak: Int, val missed: Int)
 data class IdTags(val id: Long, val tags: String)
@@ -60,14 +60,15 @@ interface AppDao {
     @Insert suspend fun insertDeck(d: Deck): Long
     @Query("DELETE FROM Deck WHERE id=:id") suspend fun deleteDeck(id: Long)
     @Query("UPDATE Deck SET name=:name WHERE id=:id") suspend fun renameDeck(id: Long, name: String)
+    @Query("UPDATE Deck SET folder=:folder WHERE id=:id") suspend fun setDeckFolder(id: Long, folder: String)
     @Query("DELETE FROM Item WHERE cardId IN (SELECT id FROM Flashcard WHERE deckId=:deck)") suspend fun deleteDeckItems(deck: Long)
     @Query("DELETE FROM Flashcard WHERE deckId=:deck") suspend fun deleteDeckCards(deck: Long)
 
-    @Query("SELECT d.id AS id, d.name AS name, " +
+    @Query("SELECT d.id AS id, d.name AS name, d.folder AS folder, " +
         "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id) AS total, " +
         "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id AND c.state<>0 AND c.suspended=0 AND c.due<=:now) AS due, " +
         "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id AND c.state=0 AND c.suspended=0) AS fresh " +
-        "FROM Deck d ORDER BY d.name COLLATE NOCASE")
+        "FROM Deck d ORDER BY d.folder COLLATE NOCASE, d.name COLLATE NOCASE")
     fun decks(now: Long): Flow<List<DeckInfo>>
 
     @Insert suspend fun insertCard(c: Flashcard): Long
