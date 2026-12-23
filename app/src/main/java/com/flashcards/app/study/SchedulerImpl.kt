@@ -12,12 +12,14 @@ import kotlin.random.Random
  */
 class SchedulerImpl(private val clock: Clock) : Scheduler {
 
-    private const val DAY = 86_400_000L
-    private const val MAX_INTERVAL_DAYS = 180.0
-    private const val MAX_EASE = 3.0
-    private const val MIN_EASE = 1.3
-    private const val MIN = 60_000L
-    private val steps = longArrayOf(1 * MIN, 10 * MIN)
+    companion object {
+        private const val DAY = 86_400_000L
+        private const val MAX_INTERVAL_DAYS = 180.0
+        private const val MAX_EASE = 3.0
+        private const val MIN_EASE = 1.3
+        private const val MIN = 60_000L
+        private val steps = longArrayOf(1 * MIN, 10 * MIN)
+    }
 
     override fun nextDue(card: Card, rating: Rating): ScheduledCard {
         val now = clock.now()
@@ -146,7 +148,7 @@ class SchedulerImpl(private val clock: Clock) : Scheduler {
         }
 
         return c.copy(
-            due = due,
+            dueAt = due,
             interval = iv,
             ease = ease,
             reps = c.reps + 1,

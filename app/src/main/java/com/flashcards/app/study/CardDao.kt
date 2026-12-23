@@ -77,6 +77,8 @@ data class Card(
     val reps: Int = 0,
     /** Timestamp of last review (ms since epoch). */
     val lastReview: Long = 0,
+    /** Number of lapses (failed reviews). */
+    val lapses: Int = 0,
     /** Comma-separated tags (e.g. "#leech"). */
     val tags: String = "",
     /** 1 if suspended/leech. */

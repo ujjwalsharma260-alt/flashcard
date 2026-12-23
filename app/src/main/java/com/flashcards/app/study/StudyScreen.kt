@@ -31,14 +31,18 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.KeyboardOptions
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
 import com.flashcards.app.Db
@@ -146,7 +150,7 @@ fun StudyScreen(
     var browseRemaining by remember { mutableStateOf(0) }
 
     var scrollMode by remember { mutableStateOf(false) }
-    LaunchedEffect(pos = state.position, face) { scrollMode = false }
+    LaunchedEffect(key1 = state.position, key2 = face) { scrollMode = false }
     BackHandler(enabled = scrollMode) { scrollMode = false }
 
     val rot = remember { Animatable(0f) }
@@ -175,14 +179,14 @@ fun StudyScreen(
         iconType = 0
     }
 
-    private fun cardBgOf(t: CardTheme): Color = when (t) {
+    fun cardBgOf(t: CardTheme): Color = when (t) {
         CardTheme.GreenBoard -> Color(0xFF1E3D2A)
         CardTheme.Whiteboard -> Color(0xFFF4F4F4)
         CardTheme.Paper -> Color(0xFFF5EBD8)
         CardTheme.Lined -> Color(0xFFFCF6E3)
         else -> Color.Black
     }
-    private fun cardFgOf(t: CardTheme): Color = if (t == CardTheme.GreenBoard || t == CardTheme.Black) Color.White else Color(0xFF1A1A1A)
+    fun cardFgOf(t: CardTheme): Color = if (t == CardTheme.GreenBoard || t == CardTheme.Black) Color.White else Color(0xFF1A1A1A)
 
     val cardTheme = studyConfig.cardTheme
     val cardBg = cardBgOf(cardTheme)
@@ -222,18 +226,18 @@ fun StudyScreen(
 
     // --- Navigation helpers ---
 
-    private fun finishSession() {
+    fun finishSession() {
         stopSpeedAndBrowse()
         scope.launch { handle?.finish() }
         back()
     }
 
-    private fun stopSpeedAndBrowse() {
+    fun stopSpeedAndBrowse() {
         speedActive = false
         browseActive = false
     }
 
-    private fun advanceFace() {
+    fun advanceFace() {
         val c = card
         if (c == null) return
         // In the new controller, flipping faces is handled by tapping (isFlipped toggles).
@@ -241,7 +245,7 @@ fun StudyScreen(
         scope.launch { handle?.next() }
     }
 
-    private fun rateAndFly(dir: Int, rating: Rating, icon: Int) {
+    fun rateAndFly(dir: Int, rating: Rating, icon: Int) {
         scope.launch {
             if (cardId == null) return@launch
             val dur = if (anim) 300 else 0
@@ -266,7 +270,7 @@ fun StudyScreen(
         }
     }
 
-    private fun navAnim(forward: Boolean) {
+    fun navAnim(forward: Boolean) {
         scope.launch {
             if (forward) {
                 scope.launch { handle?.next() }
@@ -279,7 +283,7 @@ fun StudyScreen(
         }
     }
 
-    private fun springBack() {
+    fun springBack() {
         scope.launch {
             coroutineScope {
                 launch { offX.animateTo(0f, spring()) }
@@ -288,7 +292,7 @@ fun StudyScreen(
         }
     }
 
-    private fun release(dx: Float, dy: Float) {
+    fun release(dx: Float, dy: Float) {
         val cd = card
         val isLast = cd == null
         val vertical = abs(dy) > abs(dx)
@@ -300,7 +304,7 @@ fun StudyScreen(
             } else if (abs(dy) > abs(dx) && abs(dy) > thr) {
                 if (!isLast) { springBack(); advanceFace() }
                 else if (quick) {
-                    if (dy < 0) rateAndFly(0, Rating.Good, 0) else { springBack(); handle?.previous() }
+                    if (dy < 0) rateAndFly(0, Rating.Good, 0) else { springBack(); scope.launch { handle?.previous() } }
                 } else if (dy < 0) rateAndFly(0, Rating.Good, 2) else rateAndFly(1, Rating.Again, 3)
             } else {
                 springBack()
@@ -312,7 +316,7 @@ fun StudyScreen(
         if ((ratingSwipe || quick) && vertical && abs(dy) > thr) {
             if (!isLast) { springBack(); advanceFace() }
             else if (quick) {
-                if (dy < 0) rateAndFly(0, Rating.Good, 0) else { springBack(); handle?.previous() }
+                if (dy < 0) rateAndFly(0, Rating.Good, 0) else { springBack(); scope.launch { handle?.previous() } }
             } else if (dy < 0) rateAndFly(0, Rating.Good, 2) else rateAndFly(1, Rating.Again, 3)
         } else if (!vertical && abs(dx) > thr) {
             if (dx > 0) {
@@ -331,7 +335,7 @@ fun StudyScreen(
         }
     }
 
-    private fun shuffleSet() {
+    fun shuffleSet() {
         // Not directly supported by controller; recreate session shuffled.
         stopSpeedAndBrowse()
         scope.launch {
@@ -342,7 +346,7 @@ fun StudyScreen(
         toast(ctx, "Cards shuffled")
     }
 
-    private fun startSpeedGame() {
+    fun startSpeedGame() {
         speedCorrect = 0
         speedWrong = 0
         speedRemaining = speedSeconds
@@ -350,20 +354,20 @@ fun StudyScreen(
         browseActive = false
     }
 
-    private fun startBrowseMode() {
+    fun startBrowseMode() {
         browseRemaining = browseDelay
         browseActive = true
         speedActive = false
     }
 
-    private fun toggleBookmark() {
+    fun toggleBookmark() {
         val c = card ?: return
         // Visual toggle persisted via controller when it exposes bookmark support.
         // For now, flip locally and show feedback.
         toast(ctx, if (c.bookmarked) "Bookmark removed" else "Bookmarked")
     }
 
-    private fun toggleFavorite() {
+    fun toggleFavorite() {
         val c = card ?: return
         toast(ctx, if (c.fav == 1) "Favorite removed" else "Favorited")
     }
@@ -468,8 +472,8 @@ fun StudyScreen(
                     val faceList = c?.let { listOfNotNull(it.front, it.back).filter { it.isNotEmpty() } } ?: emptyList()
                     val fi = if (faceList.isEmpty()) 0 else face.coerceIn(0, faceList.lastIndex)
                     val isLast = faceList.isEmpty() || fi >= faceList.lastIndex
-                    val faceItems = faceList.getOrElse(fi) { emptyList() }
-                    val textItems = faceItems.filter { it.isNotEmpty() }
+                    val currentFace = faceList.getOrElse(fi) { "" }
+                    val textItems = currentFace.split("\n").filter { it.isNotEmpty() }
                     val hasText = textItems.isNotEmpty()
                     val showBorder = com.flashcards.app.AppSettings.showBorder
                     val borderCol = if (cardTheme == CardTheme.GreenBoard || cardTheme == CardTheme.Black)
@@ -552,7 +556,7 @@ fun StudyScreen(
                         } else {
                             Box(
                                 Modifier.matchParentSize()
-                                    .pointerInput(pos, face) {
+                                    .pointerInput(position, face) {
                                         detectTapGestures(
                                             onTap = {
                                                 // Toggle flip state
@@ -563,7 +567,7 @@ fun StudyScreen(
                                             }
                                         )
                                     }
-                                    .pointerInput(pos, face) {
+                                    .pointerInput(position, face) {
                                         var dx = 0f
                                         var dy = 0f
                                         var locked = 0

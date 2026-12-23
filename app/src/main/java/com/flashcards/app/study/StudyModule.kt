@@ -8,8 +8,6 @@ import com.flashcards.app.study.adapter.ClockImpl
 import com.flashcards.app.study.adapter.KolbDaoImpl
 import com.flashcards.app.study.adapter.MediaDaoImpl
 import com.flashcards.app.study.adapter.ResumeDaoImpl
-import com.flashcards.app.study.fake.FakeScheduler
-import com.flashcards.app.study.fake.FakeStudySetBuilder
 
 /**
  * Factory for creating a production [StudyController] with all its dependencies.
@@ -39,32 +37,6 @@ object StudyModule {
             clock = ClockImpl(),
             mediaDao = MediaDaoImpl(),
             kolbDao = KolbDaoImpl()
-        )
-    }
-
-    /**
-     * Create a [StudyController] for testing with fake adapters.
-     */
-    fun createForTest(
-        cardDao: CardDao = com.flashcards.app.study.fake.FakeCardDao(),
-        resumeDao: ResumeDao = com.flashcards.app.study.fake.FakeResumeDao(),
-        studySetBuilder: StudySetBuilder = com.flashcards.app.study.fake.FakeStudySetBuilder(
-            cardDao = cardDao,
-            clock = com.flashcards.app.study.fake.FakeClock()
-        ),
-        scheduler: Scheduler = com.flashcards.app.study.fake.FakeScheduler(),
-        clock: Clock = com.flashcards.app.study.fake.FakeClock(),
-        mediaDao: MediaDao = com.flashcards.app.study.fake.FakeMediaDao(),
-        kolbDao: KolbDao = com.flashcards.app.study.fake.FakeKolbDao()
-    ): StudyController {
-        return StudyControllerImpl(
-            cardDao = cardDao,
-            resumeDao = resumeDao,
-            studySetBuilder = studySetBuilder,
-            scheduler = scheduler,
-            clock = clock,
-            mediaDao = mediaDao,
-            kolbDao = kolbDao
         )
     }
 

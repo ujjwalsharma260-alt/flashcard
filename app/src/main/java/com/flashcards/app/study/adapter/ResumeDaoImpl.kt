@@ -12,31 +12,31 @@ import com.flashcards.app.study.StudyMode
 class ResumeDaoImpl(private val context: Context) : ResumeDao {
 
     override suspend fun load(deckId: Long, mode: StudyMode): ResumeState? {
-        val saved = Resume.load(context, deckId, mode)
-        return saved?.let { toState(it) }
+        val saved = Resume.load(context, deckId, mode.ordinal)
+        return saved?.let { toState(it, deckId, mode) }
     }
 
     override suspend fun save(state: ResumeState) {
-        Resume.save(context, state.deckId, state.mode, toSavedSession(state))
+        Resume.save(context, state.deckId, state.mode.ordinal, toSavedSession(state))
     }
 
     override suspend fun clear(deckId: Long, mode: StudyMode) {
-        Resume.clear(context, deckId, mode)
+        Resume.clear(context, deckId, mode.ordinal)
     }
 
-    private fun toState(saved: com.flashcards.app.Resume.SavedSession): ResumeState {
+    private fun toState(saved: com.flashcards.app.Resume.SavedSession, deckId: Long, mode: StudyMode): ResumeState {
         return ResumeState(
-            deckId = saved.deckId,
-            mode = saved.mode,
+            deckId = deckId,
+            mode = mode,
             cardIndex = saved.pos,
-            seenCardIds = saved.answered.toList(),
+            seenCardIds = saved.order,
             savedAt = System.currentTimeMillis()
         )
     }
 
     private fun toSavedSession(state: ResumeState): com.flashcards.app.Resume.SavedSession {
         return com.flashcards.app.Resume.SavedSession(
-            order = state.seenCardIds, // This isn't quite right - the old code stores the full order
+            order = state.seenCardIds,
             answered = state.seenCardIds.toSet(),
             pos = state.cardIndex,
             total = state.seenCardIds.size,

@@ -1,7 +1,6 @@
 package com.flashcards.app.study.adapter
 
 import com.flashcards.app.study.MediaDao
-import kotlinx.coroutines.tasks.await
 
 /**
  * Production [MediaDao] - placeholder implementation.

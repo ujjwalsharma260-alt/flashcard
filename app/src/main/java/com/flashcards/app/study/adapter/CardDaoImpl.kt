@@ -4,7 +4,7 @@ import com.flashcards.app.AppDao
 import com.flashcards.app.study.Card
 import com.flashcards.app.study.CardDao
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.flow
 
 /**
  * Production [CardDao] backed by Room's [AppDao].
@@ -14,14 +14,11 @@ import kotlinx.coroutines.flow.map
  */
 class CardDaoImpl(private val dao: AppDao) : CardDao {
 
-    override fun getCards(deckId: Long): Flow<List<Card>> {
+    override fun getCards(deckId: Long): Flow<List<Card>> = flow {
         // Room doesn't have a direct query for all cards with full scheduling fields,
         // so we observe the deck's Flashcards and map them.
-        // This is a placeholder - in reality you'd add a query to AppDao that returns
-        // all Flashcards for a deck with all scheduling columns.
-        return dao.cardsOfDeck(deckId).map { flashcards ->
-            flashcards.map { toCard(it) }
-        }
+        val flashcards = dao.cardsOfDeck(deckId)
+        emit(flashcards.map { toCard(it) })
     }
 
     override suspend fun getCard(id: Long): Card? {

@@ -2,6 +2,8 @@ package com.flashcards.app.study
 
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.max
 import kotlin.math.min
 
 /**
