@@ -56,19 +56,20 @@ class StudyControllerTest {
     )
 
     /** Build a controller with 3 cards (ids 1, 2, 3) and default fakes. */
-    private fun controllerWith3Cards(
-        cardDao: FakeCardDao = FakeCardDao().apply {
-            saveCard(card(1))
-            saveCard(card(2))
-            saveCard(card(3))
-        },
+    private suspend fun controllerWith3Cards(
+        cardDao: FakeCardDao? = null,
         scheduler: FakeScheduler = FakeScheduler(),
         clock: FakeClock = FakeClock(),
         resumeDao: FakeResumeDao? = null,
         fixedIds: List<Long> = listOf(1L, 2L, 3L)
     ): StudyControllerImpl {
+        val dao = cardDao ?: FakeCardDao().apply {
+            saveCard(card(1))
+            saveCard(card(2))
+            saveCard(card(3))
+        }
         val builder = StubStudySetBuilder(fixedIds)
-        return StudyControllerImpl(cardDao, resumeDao, builder, scheduler, clock, null, null)
+        return StudyControllerImpl(dao, resumeDao, builder, scheduler, clock, null, null)
     }
 
     // ── start() ──────────────────────────────────────────────────────
