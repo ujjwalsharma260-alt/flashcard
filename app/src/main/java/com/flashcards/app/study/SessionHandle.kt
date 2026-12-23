@@ -25,6 +25,9 @@ interface SessionHandle {
     /** Move to the previous card. */
     suspend fun previous()
 
+    /** Jump to a specific position (0-based) in the deck. */
+    suspend fun skipTo(position: Int)
+
     /** End the session and persist any resume state. */
     suspend fun finish()
 

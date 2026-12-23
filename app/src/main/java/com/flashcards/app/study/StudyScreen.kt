@@ -123,7 +123,25 @@ fun StudyScreen(
     }
 
     var face by remember { mutableStateOf(0) }
-    LaunchedEffect(state.isFlipped) { face = if (state.isFlipped) 1 else 0 }
+    LaunchedEffect(state.isFlipped) {
+        val isFlipped = state.isFlipped
+        face = if (isFlipped) 1 else 0
+        when (studyConfig.flipStyle) {
+            FlipStyle.Flip3D -> {
+                coroutineScope {
+                    launch { rot.animateTo(if (isFlipped) 180f else 0f, tween(if (anim) 250 else 0)) }
+                }
+            }
+            FlipStyle.Fade -> {
+                coroutineScope {
+                    launch { fade.animateTo(0f, tween(if (anim) 125 else 0)) }
+                    delay(if (anim) 125 else 0)
+                    launch { fade.animateTo(1f, tween(if (anim) 125 else 0)) }
+                }
+            }
+            else -> { }
+        }
+    }
     var setNo by remember { mutableStateOf(1) }
     var showSettings by remember { mutableStateOf(false) }
     var showCardMenu by remember { mutableStateOf(false) }
@@ -220,7 +238,23 @@ fun StudyScreen(
     }
 
     LaunchedEffect(browseActive) {
-        if (!browseActive) { } // audio stop handled elsewhere
+        if (!browseActive) return@LaunchedEffect
+        scope.launch {
+            while (browseActive && !state.isComplete) {
+                delay(browseDelay * 1000L)
+                if (browseActive && !state.isComplete) {
+                    scope.launch { handle?.next() }
+                    // Flip to show answer briefly, then flip back
+                    if (state.card != null) {
+                        scope.launch { handle?.flip(state.card?.id ?: 0L) }
+                        delay(browseDelay * 1000L / 2)
+                        if (browseActive && !state.isComplete) {
+                            scope.launch { handle?.flip(state.card?.id ?: 0L) }
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // --- Navigation helpers ---
@@ -234,6 +268,14 @@ fun StudyScreen(
         stopSpeedAndBrowse()
         scope.launch { handle?.finish() }
         back()
+    }
+
+    fun restartSession() {
+        stopSpeedAndBrowse()
+        setNo = 1
+        scope.launch {
+            handle = controller.start(studyConfig)
+        }
     }
 
     fun advanceFace() {
@@ -259,13 +301,17 @@ fun StudyScreen(
                 launch { offY.animateTo(ty, tween(dur, easing = swipeEase)) }
                 launch { fade.animateTo(0f, tween(dur)) }
             }
+            // Wait for fly-off animation to complete before advancing
+            delay(if (anim) dur + 20 else 20)
+            iconType = icon
+            iconTrigger += 1
+            // Show feedback icon on current card, then advance
+            delay(if (anim) 400 else 0)
             handle?.rate(rating)
             offX.snapTo(0f)
             offY.snapTo(0f)
-            delay(40L)
             fade.animateTo(1f, tween(if (anim) 170 else 0))
-            iconType = icon
-            iconTrigger += 1
+            iconType = 0
         }
     }
 
@@ -335,14 +381,13 @@ fun StudyScreen(
     }
 
     fun shuffleSet() {
-        // Not directly supported by controller; recreate session shuffled.
         stopSpeedAndBrowse()
         scope.launch {
-            val newConfig = studyConfig.copy()
+            val newConfig = studyConfig.copy(shuffle = !studyConfig.shuffle)
             val newHandle = controller.start(newConfig)
-            // Note: handle reassignment not possible with val; handled via restart below
+            handle = newHandle
         }
-        toast(ctx, "Cards shuffled")
+        toast(ctx, if (studyConfig.shuffle) "Shuffle off" else "Shuffle on")
     }
 
     fun startSpeedGame() {
@@ -451,7 +496,7 @@ fun StudyScreen(
                         } else if (quick) {
                             Text("You read all $total cards 🎉", color = Color.White, fontSize = 24.sp)
                             Spacer(Modifier.height(20.dp))
-                            Button(onClick = { setNo += 1 }) { Text("Read again from card 1") }
+                            Button(onClick = { setNo = 1; restartSession() }) { Text("Read again from card 1") }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick = back) { Text("Finish") }
                         } else {
@@ -459,7 +504,7 @@ fun StudyScreen(
                             Spacer(Modifier.height(8.dp))
                             Text("You studied $total cards.", color = grayText)
                             Spacer(Modifier.height(20.dp))
-                            Button(onClick = { setNo += 1 }) { Text("Next set") }
+                            Button(onClick = { setNo += 1; restartSession() }) { Text("Next set") }
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick = back) { Text("Finish") }
                         }
@@ -803,8 +848,7 @@ fun StudyScreen(
                     TextButton(onClick = {
                         val n = skipText.toIntOrNull()
                         if (n != null && n in 1..totalNonZero) {
-                            // Skip not directly supported; go to nearest via repeated next/prev would be needed.
-                            toast(ctx, "Skip to card $n (not yet wired)")
+                            scope.launch { handle?.skipTo(n - 1) }
                         }
                         showSkipDialog = false
                         skipText = ""

@@ -27,7 +27,12 @@ class StudyControllerImpl(
 ) : StudyController {
 
     override suspend fun start(config: StudyConfig): SessionHandle {
-        val cardIds = studySetBuilder.build(config)
+        var cardIds = studySetBuilder.build(config)
+
+        // Shuffle if requested.
+        if (config.shuffle) {
+            cardIds = cardIds.shuffled()
+        }
 
         // Load all cards upfront so the UI gets instant state updates.
         val cards = cardIds.mapNotNull { cardDao.getCard(it) }
@@ -140,6 +145,12 @@ class StudyControllerImpl(
 
         override suspend fun previous() {
             position = max(0, position - 1)
+            isFlipped = false
+            refreshState()
+        }
+
+        override suspend fun skipTo(position: Int) {
+            this.position = position.coerceIn(0, cards.size - 1)
             isFlipped = false
             refreshState()
         }

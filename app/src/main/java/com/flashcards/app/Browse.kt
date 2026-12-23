@@ -459,32 +459,37 @@ fun DeckScreen(
                     Box {
                         IconButton(onClick = { menu = true }, modifier = Modifier.neumorphIcon()) { Icon(Icons.Default.MoreVert, contentDescription = "Menu") }
                         DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                            if (q.isNotBlank()) DropdownMenuItem(text = { Text("Export TSV of these results") }, onClick = {
-                                menu = false; exportIds = cards.map { it.id }; exportIdsL.launch("cards.tsv")
-                            })
-                            if (q.isNotBlank()) DropdownMenuItem(text = { Text("Export CSV of these results") }, onClick = {
-                                menu = false; exportIds = cards.map { it.id }; exportIdsCsvL.launch("cards.csv")
-                            })
-                            if (deckId != 0L) {
-                                DropdownMenuItem(text = { Text("Rename deck") }, onClick = { menu = false; renameText = info?.name ?: ""; renaming = true })
-                                DropdownMenuItem(text = { Text("Duplicate deck") }, onClick = {
-                                    menu = false
-                                    scope.launch {
-                                        val n = try { Bulk.duplicateDeck(ctx, db, deckId, (info?.name ?: "Deck") + " (copy)") } catch (e: Exception) { -1 }
-                                        toast(ctx, if (n >= 0) "Deck duplicated ($n cards)" else "Duplicate failed")
-                                    }
+                            if (q.isNotBlank()) {
+                                Text("Search results", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                DropdownMenuItem(text = { Text("Export TSV of these results") }, onClick = {
+                                    menu = false; exportIds = cards.map { it.id }; exportIdsL.launch("cards.tsv")
                                 })
-                                DropdownMenuItem(text = { Text("Merge into another deck…") }, onClick = { menu = false; mergeDialog = true })
+                                DropdownMenuItem(text = { Text("Export CSV of these results") }, onClick = {
+                                    menu = false; exportIds = cards.map { it.id }; exportIdsCsvL.launch("cards.csv")
+                                })
+                                Divider()
+                            }
+                            if (deckId != 0L) {
+                                Text("Study", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                DropdownMenuItem(text = { Text("Browse / edit cards") }, onClick = { tileMenu = 0L; open(d.id) })
+                                Divider()
+
+                                Text("Import", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                                 DropdownMenuItem(text = { Text("Import TSV from clipboard") }, onClick = {
                                     menu = false
                                     val t = clipboardText(ctx)
                                     if (t.isNullOrBlank()) toast(ctx, "Clipboard is empty") else importText(t)
                                 })
                                 DropdownMenuItem(text = { Text("Import CSV/TSV file") }, onClick = { menu = false; tsvFileL.launch(arrayOf("text/csv", "text/comma-separated-values", "text/tab-separated-values", "text/plain", "*/*")) })
+                                Divider()
+
+                                Text("Export", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                                 DropdownMenuItem(text = { Text("Export deck as TSV") }, onClick = { menu = false; exportTsvL.launch("deck.tsv") })
                                 DropdownMenuItem(text = { Text("Export deck as CSV") }, onClick = { menu = false; exportCsvL.launch("deck.csv") })
-                                // NEW: Export this deck as a full backup (includes images/audio)
                                 DropdownMenuItem(text = { Text("Export deck as Backup (.zip)") }, onClick = { menu = false; exportDeckL.launch("deck-${info?.name ?: "export"}.zip") })
+                                Divider()
+
+                                Text("Copy", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                                 DropdownMenuItem(text = { Text("Copy deck TSV to clipboard") }, onClick = {
                                     menu = false
                                     scope.launch { copyToClipboard(ctx, Tsv.deckTsv(dao, deckId)); toast(ctx, "Copied") }
@@ -499,6 +504,21 @@ fun DeckScreen(
                                     copyToClipboard(ctx, Csv.CSV_TEMPLATE)
                                     toast(ctx, "Template copied")
                                 })
+                                Divider()
+
+                                Text("Deck", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+                                DropdownMenuItem(text = { Text("Rename deck") }, onClick = { menu = false; renameText = info?.name ?: ""; renaming = true })
+                                DropdownMenuItem(text = { Text("Duplicate deck") }, onClick = {
+                                    menu = false
+                                    scope.launch {
+                                        val n = try { Bulk.duplicateDeck(ctx, db, deckId, (info?.name ?: "Deck") + " (copy)") } catch (e: Exception) { -1 }
+                                        toast(ctx, if (n >= 0) "Deck duplicated ($n cards)" else "Duplicate failed")
+                                    }
+                                })
+                                DropdownMenuItem(text = { Text("Merge into another deck…") }, onClick = { menu = false; mergeDialog = true })
+                                Divider()
+
+                                DropdownMenuItem(text = { Text("Delete deck") }, onClick = { menu = false; deleteTarget = d })
                             }
                         }
                     }

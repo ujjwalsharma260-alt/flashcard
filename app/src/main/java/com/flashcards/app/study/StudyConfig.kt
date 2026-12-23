@@ -17,7 +17,8 @@ data class StudyConfig(
     val bookmarkedOnly: Boolean = false,
     val includeWeak: Boolean = false,
     val includeMissedToday: Boolean = false,
-    val quickRead: Boolean = false
+    val quickRead: Boolean = false,
+    val shuffle: Boolean = false
 )
 
 enum class StudyMode {
