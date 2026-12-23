@@ -16,6 +16,9 @@ interface CardDao {
     /** Get a single card by id. */
     suspend fun getCard(id: Long): Card?
 
+    /** Get every card of a deck (scheduling fields included). */
+    suspend fun getDeckCards(deckId: Long): List<Card>
+
     /** Insert or update a card. */
     suspend fun saveCard(card: Card)
 
@@ -50,9 +53,8 @@ interface CardDao {
 /**
  * Domain model for a flashcard.
  *
- * Carries both the display fields (front/back) and the SM-2
- * scheduling fields (interval, ease, state, etc.) so the
- * scheduler can work on it without touching Room entities.
+ * Carries both the display fields (front/back) and the scheduling
+ * fields so the engine can work on it without touching Room entities.
  */
 data class Card(
     val id: Long = 0,
@@ -61,17 +63,17 @@ data class Card(
     val back: String,
     val bookmarked: Boolean = false,
     val dueAt: Long = 0,
-    /** Days until the card is due again (0 = new/learning). */
+    /** Days until the card is due again (legacy display only). */
     val interval: Double = 0.0,
-    /** Ease factor: higher = card appears less often. */
+    /** Ease factor (legacy display only). */
     val ease: Double = 2.5,
-    /** 0 New, 1 Learning, 2 Review, 3 Relearning */
+    /** 0 New/introduced flag. 0 = unintroduced, 2 = introduced. */
     val state: Int = 0,
-    /** Which learning step the card is on. */
+    /** Legacy learning step. */
     val step: Int = 0,
-    /** Current correct-answer streak. */
+    /** In set-driven study: consecutive correct checks for a wrong card. */
     val streak: Int = 0,
-    /** Number of times rated "Again". */
+    /** Number of times rated "Again". > 0 means the card is in the wrong pool. */
     val misses: Int = 0,
     /** Number of times reviewed. */
     val reps: Int = 0,
@@ -84,5 +86,9 @@ data class Card(
     /** 1 if suspended/leech. */
     val suspended: Int = 0,
     /** 1 if marked as favorite. */
-    val fav: Int = 0
+    val fav: Int = 0,
+    /** Set number at which this wrong card becomes eligible again (0 = now). */
+    val wrongEligibleSet: Int = 0,
+    /** User-set reminder timestamp (0 = none). */
+    val reminderAt: Long = 0
 )

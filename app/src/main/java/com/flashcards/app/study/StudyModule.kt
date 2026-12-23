@@ -8,35 +8,33 @@ import com.flashcards.app.study.adapter.ClockImpl
 import com.flashcards.app.study.adapter.KolbDaoImpl
 import com.flashcards.app.study.adapter.MediaDaoImpl
 import com.flashcards.app.study.adapter.ResumeDaoImpl
+import com.flashcards.app.study.adapter.StudyProgressDaoImpl
 
 /**
  * Factory for creating a production [StudyController] with all its dependencies.
- *
- * Usage:
- * ```kotlin
- * val controller = StudyModule.create(db, context)
- * val handle = controller.start(StudyConfig(deckId = 123))
- * ```
  */
 object StudyModule {
 
-    /**
-     * Create a production [StudyController] with Room-backed adapters.
-     */
+    /** Create a production [StudyController] with Room-backed adapters. */
     fun create(db: Db, context: Context): StudyController {
         val dao = db.dao()
+        val cardDao = CardDaoImpl(dao)
+        val clock = ClockImpl()
+        val settings = studySettingsFromAppSettings()
         return StudyControllerImpl(
-            cardDao = CardDaoImpl(dao),
+            cardDao = cardDao,
             resumeDao = ResumeDaoImpl(context),
             studySetBuilder = StudySetBuilderImpl(
-                cardDao = CardDaoImpl(dao),
-                clock = ClockImpl(),
-                settings = studySettingsFromAppSettings()
+                cardDao = cardDao,
+                clock = clock,
+                settings = settings
             ),
-            scheduler = SchedulerImpl(ClockImpl()),
-            clock = ClockImpl(),
+            scheduler = SchedulerImpl(clock),
+            clock = clock,
             mediaDao = MediaDaoImpl(),
-            kolbDao = KolbDaoImpl()
+            kolbDao = KolbDaoImpl(),
+            progressDao = StudyProgressDaoImpl(context),
+            settings = settings
         )
     }
 
@@ -47,7 +45,9 @@ object StudyModule {
             newPerDay = com.flashcards.app.AppSettings.newPerDay,
             carryOver = com.flashcards.app.AppSettings.carryOver,
             carryPercent = com.flashcards.app.AppSettings.carryPercent,
-            streakN = com.flashcards.app.AppSettings.streakN
+            clearChecks = com.flashcards.app.AppSettings.clearChecks,
+            streakN = com.flashcards.app.AppSettings.clearChecks,
+            retryMissed = com.flashcards.app.AppSettings.retryMissed
         )
     }
 }

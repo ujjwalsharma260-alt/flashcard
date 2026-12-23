@@ -10,11 +10,10 @@ import kotlin.math.min
  * Production implementation of [StudyController].
  *
  * Owns one active study session: builds the card list, tracks position,
- * records ratings, advances the scheduler, and persists resume state.
+ * records ratings, updates the deck's wrong pool, and persists progress.
  *
- * All cards are loaded into memory when the session starts, so the
- * UI gets instant state updates without hitting the database on every
- * card change. Only writes (ratings, resume state) go to the DAOs.
+ * Normal Study is set-driven when a [StudyProgressDao] and [StudySettings]
+ * are supplied. Legacy/special modes keep their focused behavior.
  */
 class StudyControllerImpl(
     private val cardDao: CardDao,
@@ -23,10 +22,19 @@ class StudyControllerImpl(
     private val scheduler: Scheduler,
     private val clock: Clock,
     private val mediaDao: MediaDao?,
-    private val kolbDao: KolbDao?
+    private val kolbDao: KolbDao?,
+    private val progressDao: StudyProgressDao? = null,
+    private val settings: StudySettings = StudySettings()
 ) : StudyController {
 
     override suspend fun start(config: StudyConfig): SessionHandle {
+        if (config.mode == StudyMode.DueAndNew && progressDao != null) {
+            return startSetDriven(config)
+        }
+        if (config.mode == StudyMode.Reminder && progressDao != null) {
+            return startReminder(config)
+        }
+
         var cardIds = studySetBuilder.build(config)
 
         // Shuffle if requested.
@@ -58,6 +66,107 @@ class StudyControllerImpl(
             resumeDao = resumeDao,
             scheduler = scheduler,
             clock = clock
+        )
+    }
+
+    private suspend fun startSetDriven(config: StudyConfig): SessionHandle {
+        if (config.resumeBehavior == ResumeBehavior.Fresh) {
+            val existing = cardDao.getDeckCards(config.deckId)
+            for (c in existing) {
+                cardDao.saveCard(
+                    c.copy(
+                        state = 0, step = 0, dueAt = 0, interval = 0.0, ease = 2.5,
+                        streak = 0, misses = 0, reps = 0, lastReview = 0, lapses = 0,
+                        wrongEligibleSet = 0
+                    )
+                )
+            }
+            progressDao?.clear(config.deckId)
+            resumeDao?.clear(config.deckId, config.mode)
+        }
+
+        val saved = progressDao?.load(config.deckId) ?: DeckProgress(config.deckId)
+        if (saved.activeSet.isNotEmpty() && !saved.setComplete) {
+            val cards = saved.activeSet.mapNotNull { cardDao.getCard(it) }.toMutableList()
+            if (cards.isNotEmpty()) {
+                val setNo = max(1, saved.currentSet)
+                val pos = saved.position.coerceIn(0, cards.size)
+                return SessionHandleImpl(
+                    config = config,
+                    cards = cards,
+                    position = pos,
+                    answered = saved.answeredIds.toMutableSet(),
+                    cardDao = cardDao,
+                    resumeDao = resumeDao,
+                    scheduler = scheduler,
+                    clock = clock,
+                    setDriven = true,
+                    persistProgress = true,
+                    setNo = setNo,
+                    allIntroducedAfterSet = saved.allIntroducedAfterSet,
+                    totalDeckCards = saved.totalDeckCards,
+                    wrongPoolRemaining = saved.wrongPoolRemaining,
+                    initialFirstAttempted = saved.firstAttemptedIds.toSet(),
+                    initialWrongInSet = saved.wrongInSetIds.toSet()
+                )
+            }
+        }
+
+        val nextSet = max(1, saved.currentSet + 1)
+        val result = studySetBuilder.buildSet(config.deckId, nextSet)
+        var ids = result.cardIds
+        if (config.shuffle) ids = ids.shuffled()
+        val cards = ids.mapNotNull { cardDao.getCard(it) }.toMutableList()
+        val allIntroducedAfter = result.allIntroduced || result.remainingNewAfterSet <= 0
+        val progress = DeckProgress(
+            deckId = config.deckId,
+            currentSet = nextSet,
+            activeSet = ids,
+            position = 0,
+            setComplete = cards.isEmpty(),
+            allIntroducedAfterSet = allIntroducedAfter,
+            totalDeckCards = result.totalCards,
+            wrongPoolRemaining = result.wrongPoolCount
+        )
+        progressDao?.save(progress)
+        return SessionHandleImpl(
+            config = config,
+            cards = cards,
+            position = 0,
+            answered = mutableSetOf(),
+            cardDao = cardDao,
+            resumeDao = resumeDao,
+            scheduler = scheduler,
+            clock = clock,
+            setDriven = true,
+            persistProgress = true,
+            setNo = nextSet,
+            allIntroducedAfterSet = allIntroducedAfter,
+            totalDeckCards = result.totalCards,
+            wrongPoolRemaining = result.wrongPoolCount
+        )
+    }
+
+    private suspend fun startReminder(config: StudyConfig): SessionHandle {
+        val progress = progressDao?.load(config.deckId) ?: DeckProgress(config.deckId)
+        val allCards = cardDao.getDeckCards(config.deckId)
+        val cards = config.reminderCardIds.mapNotNull { cardDao.getCard(it) }.toMutableList()
+        val setNo = max(1, progress.currentSet + 1)
+        return SessionHandleImpl(
+            config = config,
+            cards = cards,
+            position = 0,
+            answered = mutableSetOf(),
+            cardDao = cardDao,
+            resumeDao = resumeDao,
+            scheduler = scheduler,
+            clock = clock,
+            setDriven = true,
+            persistProgress = false,
+            setNo = setNo,
+            allIntroducedAfterSet = false,
+            totalDeckCards = allCards.size,
+            wrongPoolRemaining = allCards.count { it.misses > 0 }
         )
     }
 
@@ -94,30 +203,38 @@ class StudyControllerImpl(
         private val cardDao: CardDao,
         private val resumeDao: ResumeDao?,
         private val scheduler: Scheduler,
-        private val clock: Clock
+        private val clock: Clock,
+        private val setDriven: Boolean = false,
+        private val persistProgress: Boolean = true,
+        private val setNo: Int = 1,
+        private val allIntroducedAfterSet: Boolean = false,
+        private val totalDeckCards: Int = 0,
+        private var wrongPoolRemaining: Int = 0,
+        initialFirstAttempted: Set<Long> = emptySet(),
+        initialWrongInSet: Set<Long> = emptySet()
     ) : SessionHandle {
 
         private val ratings = mutableMapOf<Long, Rating>()
         private var isFlipped = false
+        private val firstAttempted = initialFirstAttempted.toMutableSet()
+        private val wrongInSet = initialWrongInSet.toMutableSet()
 
-        private val _state = MutableStateFlow(SessionState(
-            card = cards.getOrNull(position),
-            isFlipped = false,
-            progress = "$position of ${cards.size}",
-            isComplete = cards.isEmpty() || position >= cards.size,
-            position = position,
-            total = cards.size,
-            canGoBack = position > 0
-        ))
+        private val _state = MutableStateFlow(
+            buildState(cards.getOrNull(position))
+        )
 
         override val state: Flow<SessionState> = _state.asStateFlow()
 
         override suspend fun rate(rating: Rating) {
+            if (setDriven) {
+                rateSetDriven(rating)
+                return
+            }
             val current = cards.getOrNull(position) ?: return
             ratings[current.id] = rating
             answered.add(current.id)
 
-            // Advance the scheduler and persist the updated card.
+            // Advance the legacy scheduler and persist the updated card.
             val scheduled = scheduler.nextDue(current, rating)
             val updated = current.copy(
                 dueAt = scheduled.dueAt,
@@ -136,11 +253,101 @@ class StudyControllerImpl(
             refreshState()
         }
 
+        private suspend fun rateSetDriven(rating: Rating) {
+            val current = cards.getOrNull(position) ?: return
+            val firstAttempt = current.id !in firstAttempted
+            ratings[current.id] = rating
+            val now = clock.now()
+            val isAgain = rating == Rating.Again
+            val updated: Card
+
+            if (isAgain) {
+                val wasWrong = current.misses > 0
+                updated = current.copy(
+                    state = 2,
+                    misses = current.misses + 1,
+                    streak = 0,
+                    wrongEligibleSet = setNo + 1,
+                    reps = current.reps + 1,
+                    lastReview = now,
+                    dueAt = 0
+                )
+                if (!wasWrong) wrongPoolRemaining++
+            } else {
+                if (current.misses > 0) {
+                    if (firstAttempt) {
+                        val checks = current.streak + 1
+                        if (checks >= settings.clearChecks) {
+                            updated = current.copy(
+                                state = 2,
+                                misses = 0,
+                                streak = 0,
+                                wrongEligibleSet = 0,
+                                reminderAt = 0,
+                                reps = current.reps + 1,
+                                lastReview = now,
+                                dueAt = 0
+                            )
+                            wrongPoolRemaining = max(0, wrongPoolRemaining - 1)
+                        } else {
+                            // Wait 1 set after check 1, 2 sets after check 2, 4 after check 3...
+                            val gap = 1 shl (checks - 1)
+                            updated = current.copy(
+                                state = 2,
+                                streak = checks,
+                                wrongEligibleSet = setNo + gap + 1,
+                                reps = current.reps + 1,
+                                lastReview = now,
+                                dueAt = 0
+                            )
+                        }
+                    } else {
+                        // Same-set retry success: does not count toward clearing.
+                        updated = current.copy(
+                            state = 2,
+                            reps = current.reps + 1,
+                            lastReview = now
+                        )
+                    }
+                } else {
+                    updated = current.copy(
+                        state = 2,
+                        misses = 0,
+                        streak = 0,
+                        wrongEligibleSet = 0,
+                        reps = current.reps + 1,
+                        lastReview = now,
+                        dueAt = 0
+                    )
+                }
+            }
+
+            cardDao.saveCard(updated)
+            for (i in cards.indices) {
+                if (cards[i].id == current.id) cards[i] = updated
+            }
+            firstAttempted.add(current.id)
+
+            if (isAgain) {
+                wrongInSet.add(current.id)
+                if (settings.retryMissed) cards.add(updated)
+            } else {
+                answered.add(current.id)
+            }
+
+            position = nextUnanswered(position + 1)
+            isFlipped = false
+            persistProgressState()
+            refreshState()
+        }
+
         override suspend fun toggleBookmark(cardId: Long) {
             val index = cards.indexOfFirst { it.id == cardId }
             if (index < 0) return
             val updated = cards[index].copy(bookmarked = !cards[index].bookmarked)
-            cards[index] = updated
+            for (i in cards.indices) {
+                if (cards[i].id == cardId) cards[i] = updated
+            }
             cardDao.saveCard(updated)
             refreshState()
         }
@@ -153,26 +360,37 @@ class StudyControllerImpl(
         override suspend fun next() {
             position = nextUnanswered(position + 1)
             isFlipped = false
+            if (setDriven) persistProgressState()
             refreshState()
         }
 
         override suspend fun previous() {
             position = max(0, position - 1)
             isFlipped = false
+            if (setDriven) persistProgressState()
             refreshState()
         }
 
         override suspend fun skipTo(position: Int) {
             this.position = position.coerceIn(0, cards.size - 1)
             isFlipped = false
+            if (setDriven) persistProgressState()
             refreshState()
         }
 
         override suspend fun finish() {
+            if (setDriven) {
+                persistProgressState()
+                return
+            }
             saveResume()
         }
 
         override suspend fun pause() {
+            if (setDriven) {
+                persistProgressState()
+                return
+            }
             saveResume()
         }
 
@@ -185,18 +403,59 @@ class StudyControllerImpl(
             return min(p, cards.size)
         }
 
-        private fun refreshState() {
-            val current = cards.getOrNull(position)
-            _state.value = SessionState(
+        private suspend fun persistProgressState() {
+            if (!persistProgress) return
+            progressDao?.save(
+                DeckProgress(
+                    deckId = config.deckId,
+                    currentSet = setNo,
+                    activeSet = cards.map { it.id },
+                    position = position,
+                    answeredIds = answered.toList(),
+                    firstAttemptedIds = firstAttempted.toList(),
+                    wrongInSetIds = wrongInSet.toList(),
+                    setComplete = position >= cards.size,
+                    allIntroducedAfterSet = allIntroducedAfterSet,
+                    totalDeckCards = totalDeckCards,
+                    wrongPoolRemaining = wrongPoolRemaining
+                )
+            )
+        }
+
+        private fun buildState(current: Card?): SessionState {
+            val complete = position >= cards.size
+            val setNotice: String? = if (setDriven && complete) {
+                when {
+                    totalDeckCards <= 0 -> null
+                    allIntroducedAfterSet && wrongPoolRemaining <= 0 ->
+                        "Deck complete 🎉 All $totalDeckCards cards have been introduced and mastered."
+                    allIntroducedAfterSet && cards.isEmpty() ->
+                        "All $totalDeckCards cards have been introduced. No wrong cards are due in this set — tap Next set to check them again."
+                    allIntroducedAfterSet ->
+                        "All $totalDeckCards cards have been introduced. Remaining sets contain only your wrong cards — no new cards."
+                    else -> null
+                }
+            } else null
+            return SessionState(
                 card = current,
                 rating = current?.id?.let { ratings[it] },
                 isFlipped = isFlipped,
                 progress = "$position of ${cards.size}",
-                isComplete = position >= cards.size,
+                isComplete = complete,
                 position = position,
                 total = cards.size,
-                canGoBack = position > 0
+                canGoBack = position > 0,
+                setNumber = if (setDriven) setNo else 1,
+                wrongCardIds = if (setDriven) wrongInSet.toList() else emptyList(),
+                notice = setNotice,
+                deckComplete = setDriven && complete && allIntroducedAfterSet &&
+                    wrongPoolRemaining <= 0 && totalDeckCards > 0,
+                allIntroduced = setDriven && allIntroducedAfterSet
             )
+        }
+
+        private fun refreshState() {
+            _state.value = buildState(cards.getOrNull(position))
         }
 
         private suspend fun saveResume() {

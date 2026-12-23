@@ -47,10 +47,20 @@ data class SessionState(
     val isFlipped: Boolean = false,
     val progress: String = "",
     val isComplete: Boolean = false,
-    /** Current position in the deck (0-based). */
+    /** Current position in the session list (0-based). */
     val position: Int = 0,
-    /** Total number of cards in the deck. */
+    /** Total number of cards in the session list. */
     val total: Int = 0,
     /** Whether there's a previous card to go back to. */
-    val canGoBack: Boolean = false
+    val canGoBack: Boolean = false,
+    /** Current set number in set-driven study. */
+    val setNumber: Int = 1,
+    /** Cards the user got wrong during this set (for the end-of-set reminder). */
+    val wrongCardIds: List<Long> = emptyList(),
+    /** End-of-set / deck message (e.g. all cards introduced or deck complete). */
+    val notice: String? = null,
+    /** True only once all cards introduced AND the wrong pool is empty. */
+    val deckComplete: Boolean = false,
+    /** True once every card in the deck has been introduced. */
+    val allIntroduced: Boolean = false
 )

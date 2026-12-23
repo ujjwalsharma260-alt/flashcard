@@ -23,6 +23,9 @@ class FakeCardDao : CardDao {
 
     override suspend fun getCard(id: Long): Card? = cards[id]
 
+    override suspend fun getDeckCards(deckId: Long): List<Card> =
+        cards.values.filter { it.deckId == deckId }.sortedBy { it.id }
+
     override suspend fun saveCard(card: Card) {
         val withId = if (card.id == 0L) card.copy(id = nextId++) else card
         cards[withId.id] = withId

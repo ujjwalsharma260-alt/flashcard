@@ -9,9 +9,11 @@ private const val DEFAULT_LIMIT = 500
 /**
  * Production study-set builder.
  *
- * Ported from [com.flashcards.app.Session.build] in Session.kt.
- * Works purely on domain types (CardDao, Clock, StudyConfig, StudySettings)
- * — no Room, no Android — so it can be unit-tested directly.
+ * Normal Study ([StudyMode.DueAndNew]) follows the agreed set-driven model:
+ * Set 1 is the first unintroduced cards in deck order; later sets mix the
+ * eligible wrong cards (configurable percentage, rounded to nearest) with
+ * the next unintroduced cards. There is no daily cap and no calendar due
+ * scheduling in this mode. Special modes keep their focused behavior.
  */
 class StudySetBuilderImpl(
     private val cardDao: CardDao,
@@ -20,7 +22,7 @@ class StudySetBuilderImpl(
 ) : StudySetBuilder {
 
     override suspend fun build(config: StudyConfig): List<Long> {
-        val size = settings.sessionSize           // 0 = all
+        val size = settings.sessionSize
         val limit = if (size <= 0) DEFAULT_LIMIT else size
         val n = max(1, settings.streakN)
         val todayStart = startOfTodayMs()
@@ -33,26 +35,58 @@ class StudySetBuilderImpl(
             StudyMode.MissedToday -> cardDao.getMissedCardIds(config.deckId, todayStart, limit)
             // Quick read: every card once, in order, with no limits and no scheduling.
             StudyMode.QuickRead -> cardDao.getAllCardIdsInOrder(config.deckId)
-            StudyMode.DueAndNew -> {
-                // Daily cap on brand-new cards; due cards always come first.
-                val perDay = settings.newPerDay
-                val newTodayCount = cardDao.getNewTodayCount(config.deckId, todayStart)
-                val newLimit = if (perDay == 0) DEFAULT_LIMIT else max(0, perDay - newTodayCount)
-                val base = cardDao.getDueCardIds(config.deckId, now) +
-                    cardDao.getNewCardIds(config.deckId, newLimit)
-
-                if (settings.carryOver) {
-                    // e.g. 20 cards with 25%: about 15 fresh cards + up to 5 older cards you struggled with
-                    val effectiveSize = if (size > 0) size else limit
-                    val wanted = max(1, (effectiveSize * settings.carryPercent / 100.0).roundToInt())
-                    val weak = cardDao.getWeakCardIds(config.deckId, n, wanted * 3).take(wanted)
-                    val weakSet = weak.toSet()
-                    val regular = base.filter { it !in weakSet }
-                        .take(max(0, effectiveSize - weak.size))
-                    if (weak.isEmpty()) regular else (regular + weak).shuffled()
-                } else base.take(limit)
-            }
+            // Revision reminder opens exactly the cards the reminder carried.
+            StudyMode.Reminder -> config.reminderCardIds
+            StudyMode.DueAndNew -> buildSet(config.deckId, 1).cardIds
         }
+    }
+
+    override suspend fun buildSet(deckId: Long, setNo: Int): SetBuildResult {
+        val all = cardDao.getDeckCards(deckId)
+            .filter { it.suspended == 0 }
+            .sortedBy { it.id }
+        val total = all.size
+        val unintroduced = all.filter { it.state == 0 }
+        val wrongPool = all.filter { it.misses > 0 }
+        val eligibleWrong = wrongPool
+            .filter { it.wrongEligibleSet <= setNo }
+            .sortedWith(compareBy({ it.wrongEligibleSet }, { it.id }))
+
+        val configuredSize = settings.sessionSize
+        val setSize = if (configuredSize <= 0) total else configuredSize
+        if (setSize <= 0) {
+            return SetBuildResult(
+                cardIds = emptyList(),
+                allIntroduced = unintroduced.isEmpty(),
+                remainingNewAfterSet = 0,
+                totalCards = total,
+                wrongPoolCount = wrongPool.size
+            )
+        }
+
+        val carryPercent = if (settings.carryOver) settings.carryPercent.coerceAtLeast(0) else 0
+        val wrongSlots = if (carryPercent > 0) ((setSize * carryPercent) / 100.0).roundToInt() else 0
+
+        val pickedWrong: List<Card>
+        val pickedNew: List<Card>
+        if (unintroduced.isEmpty()) {
+            // Once every card has been introduced, sets contain only wrong cards.
+            pickedWrong = eligibleWrong.take(setSize)
+            pickedNew = emptyList()
+        } else {
+            pickedWrong = eligibleWrong.take(wrongSlots.coerceAtMost(eligibleWrong.size))
+            val newSlots = (setSize - pickedWrong.size).coerceAtLeast(0)
+            pickedNew = unintroduced.take(newSlots)
+        }
+
+        val cardIds = (pickedWrong + pickedNew).map { it.id }
+        return SetBuildResult(
+            cardIds = cardIds,
+            allIntroduced = unintroduced.isEmpty(),
+            remainingNewAfterSet = (unintroduced.size - pickedNew.size).coerceAtLeast(0),
+            totalCards = total,
+            wrongPoolCount = wrongPool.size
+        )
     }
 
     /** Start (midnight) of the current day. */

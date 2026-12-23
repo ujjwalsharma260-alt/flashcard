@@ -60,6 +60,7 @@ sealed class Screen {
     data class Import(val deckId: Long, val text: String) : Screen()
     object Kolb : Screen()
     data class KolbEdit(val id: Long, val followOf: Long = 0L) : Screen()
+    data class Reminder(val deckId: Long, val cardIds: List<Long>) : Screen()
 }
 
 data class EItem(val type: String, val data: String)
@@ -115,9 +116,23 @@ fun BackIcon(onClick: () -> Unit) {
 // ---------- root ----------
 
 @Composable
-fun AppRoot(db: Db, dark: Boolean, theme: Int, onTheme: (Int) -> Unit) {
+fun AppRoot(
+    db: Db,
+    dark: Boolean,
+    theme: Int,
+    reminderTarget: ReminderTarget? = null,
+    onReminderConsumed: () -> Unit = {},
+    onTheme: (Int) -> Unit
+) {
     val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
     val holder = rememberSaveableStateHolder()
+    LaunchedEffect(reminderTarget) {
+        val target = reminderTarget
+        if (target != null) {
+            stack.add(Screen.Reminder(target.deckId, target.cardIds))
+            onReminderConsumed()
+        }
+    }
     fun keyOf(i: Int, sc: Screen): String = "$i|" + (if (sc is Screen.Import) "import" else sc.toString())
     val pop = {
         if (stack.size > 1) {
@@ -153,6 +168,12 @@ fun AppRoot(db: Db, dark: Boolean, theme: Int, onTheme: (Int) -> Unit) {
                 db, cur.deckId, cur.mode, cur.resumeBehavior,
                 { pop(); stack.add(Screen.DeckS(cur.deckId)) },
                 { pop() }
+            )
+            is Screen.Reminder -> StudyScreen(
+                db, cur.deckId, 6, ResumeBehavior.Ask,
+                { pop(); stack.add(Screen.DeckS(cur.deckId)) },
+                { pop() },
+                reminderIds = cur.cardIds
             )
             is Screen.Import -> ImportScreen(db, cur.deckId, cur.text) { pop() }
             is Screen.Settings -> SettingsScreen { pop() }

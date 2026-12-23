@@ -1,15 +1,30 @@
 package com.flashcards.app
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.*
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+
+    private val reminderTarget = mutableStateOf<ReminderTarget?>(null)
+
+    private val notifPermLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+
     @Suppress("DEPRECATION")
     private fun requestHighRefreshRate() {
         try {
@@ -26,11 +41,33 @@ class MainActivity : ComponentActivity() {
         } catch (e: Exception) { }
     }
 
+    private fun handleIntent(intent: Intent?) {
+        if (intent == null) return
+        val deckId = intent.getLongExtra(ReminderScheduler.EXTRA_DECK_ID, 0L)
+        val ids = intent.getLongArrayExtra(ReminderScheduler.EXTRA_CARD_IDS)?.toList().orEmpty()
+        if (deckId > 0L && ids.isNotEmpty()) {
+            reminderTarget.value = ReminderTarget(deckId, ids)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AppSettings.init(this)
+        handleIntent(intent)
         requestHighRefreshRate()
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            try { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { }
+        }
         val db = Db.get(this)
+        CoroutineScope(Dispatchers.IO).launch { ReminderScheduler.rescheduleAll(this@MainActivity, db) }
         setContent {
             val base = AppSettings.base
             val style = AppSettings.style
@@ -41,7 +78,11 @@ class MainActivity : ComponentActivity() {
             CompositionLocalProvider(LocalTheme provides spec) {
                 MaterialTheme(colorScheme = spec.scheme, shapes = spec.shapes) {
                     Surface(Modifier.fillMaxSize()) {
-                        AppRoot(db, dark, 0) { /* legacy onTheme unused */ }
+                        AppRoot(
+                            db, dark, 0,
+                            reminderTarget = reminderTarget.value,
+                            onReminderConsumed = { reminderTarget.value = null }
+                        ) { /* legacy onTheme unused */ }
                     }
                 }
             }

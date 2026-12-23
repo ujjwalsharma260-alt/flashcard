@@ -130,7 +130,7 @@ fun HomeScreen(
             Row(Modifier.padding(start = 16.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(d.name, style = MaterialTheme.typography.titleLarge)
-                    Text("${d.total} cards  ·  ${d.due + d.fresh} to study  (${d.fresh} new, ${d.due} due)")
+                    Text("${d.total} cards  ·  ${d.due + d.fresh} to study  (${d.fresh} new, ${d.due} wrong)")
                 }
                 Box {
                     IconButton(onClick = { tileMenu = d.id }) { Icon(Icons.Default.MoreVert, contentDescription = "Deck menu") }
@@ -376,6 +376,28 @@ fun DeckScreen(
     var mergeDialog by remember { mutableStateOf(false) }
     var confirmDeleteCards by remember { mutableStateOf(false) }
     var exportIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var wrongCards by remember { mutableStateOf<List<Flashcard>>(emptyList()) }
+    var wrongLabels by remember { mutableStateOf<Map<Long, String>>(emptyMap()) }
+    var wrongRefresh by remember { mutableStateOf(0) }
+    var wrongDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(deckId, wrongRefresh) {
+        if (deckId != 0L) {
+            val list = dao.cardsOfDeck(deckId)
+                .filter { it.misses > 0 && it.suspended == 0 }
+                .sortedBy { it.id }
+            val labels = mutableMapOf<Long, String>()
+            for (c in list) {
+                val txt = dao.items(c.id).firstOrNull { it.face == 0 && it.data.isNotBlank() }?.data?.take(80)
+                labels[c.id] = txt ?: "Card #${c.id}"
+            }
+            wrongCards = list
+            wrongLabels = labels
+        } else {
+            wrongCards = emptyList()
+            wrongLabels = emptyMap()
+        }
+    }
 
     BackHandler(selecting) { selected = emptySet() }
 
@@ -532,7 +554,7 @@ fun DeckScreen(
             if (deckId != 0L) {
                 val ready = (info?.let { it.fresh + it.due } ?: 0)
                 val setSize = AppSettings.sessionSize
-                Text("${info?.total ?: 0} cards  |  ${info?.fresh ?: 0} new  |  ${info?.due ?: 0} due")
+                Text("${info?.total ?: 0} cards  |  ${info?.fresh ?: 0} new  |  ${info?.due ?: 0} wrong")
                 AppCard(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
                     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("Cards per study set", style = MaterialTheme.typography.labelLarge)
@@ -546,7 +568,7 @@ fun DeckScreen(
                             }
                         }
                         Text(
-                            "Study = spaced repetition. Quick read = every card, in order, no scheduling.",
+                            "Study builds sets of new cards and brings wrong cards back to clear them. Quick read = every card, in order, no scheduling.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -563,6 +585,12 @@ fun DeckScreen(
                             OutlinedButton(onClick = { study(4, ResumeBehavior.Ask) }, enabled = (counts?.missed ?: 0) > 0) { Text("❌ Missed today (${counts?.missed ?: 0})") }
                         }
                     }
+                }
+                if (wrongCards.isNotEmpty()) {
+                    OutlinedButton(
+                        onClick = { wrongDialog = true },
+                        modifier = Modifier.fillMaxWidth().padding(top = 6.dp)
+                    ) { Text("🔔 Wrong cards to revise (${wrongCards.size})") }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = { edit(deckId, 0L) }) { Text("+ Add card") }
@@ -653,6 +681,53 @@ fun DeckScreen(
         },
         confirmButton = { },
         dismissButton = { TextButton(onClick = { moveDialog = false }) { Text("Cancel") } }
+    )
+    if (wrongDialog) AlertDialog(
+        onDismissRequest = { wrongDialog = false },
+        title = { Text("Wrong cards (${wrongCards.size})") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                wrongCards.forEach { c ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f).padding(vertical = 4.dp)) {
+                            Text(wrongLabels[c.id] ?: "Card #${c.id}", maxLines = 2)
+                            if (c.reminderAt > 0) {
+                                Text(
+                                    "⏰ " + formatReminderTime(c.reminderAt),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        TextButton(onClick = {
+                            pickReminderDateTime(ctx) { at ->
+                                scope.launch {
+                                    try {
+                                        ReminderScheduler.setReminder(ctx, db, deckId, listOf(c.id), at)
+                                        toast(ctx, "Reminder set")
+                                        wrongRefresh += 1
+                                    } catch (e: Exception) { toast(ctx, "Could not set reminder") }
+                                }
+                            }
+                        }) { Text("⏰ Set") }
+                    }
+                }
+                if (wrongCards.size > 1) {
+                    TextButton(onClick = {
+                        pickReminderDateTime(ctx) { at ->
+                            scope.launch {
+                                try {
+                                    ReminderScheduler.setReminder(ctx, db, deckId, wrongCards.map { it.id }, at)
+                                    toast(ctx, "Reminder set for all wrong cards")
+                                    wrongRefresh += 1
+                                } catch (e: Exception) { toast(ctx, "Could not set reminder") }
+                            }
+                        }
+                    }) { Text("⏰ Remind me to revise all") }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = { wrongDialog = false }) { Text("Close") } }
     )
     if (mergeDialog) AlertDialog(
         onDismissRequest = { mergeDialog = false },

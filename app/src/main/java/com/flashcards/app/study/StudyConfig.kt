@@ -18,7 +18,8 @@ data class StudyConfig(
     val includeWeak: Boolean = false,
     val includeMissedToday: Boolean = false,
     val quickRead: Boolean = false,
-    val shuffle: Boolean = false
+    val shuffle: Boolean = false,
+    val reminderCardIds: List<Long> = emptyList()
 )
 
 enum class StudyMode {
@@ -27,7 +28,8 @@ enum class StudyMode {
     Favorites,
     Weak,
     MissedToday,
-    QuickRead
+    QuickRead,
+    Reminder
 }
 
 enum class RatingStyle {

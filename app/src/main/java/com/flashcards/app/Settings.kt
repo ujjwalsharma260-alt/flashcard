@@ -35,6 +35,10 @@ object AppSettings {
     var streakBonus by mutableStateOf(true)
     var streakN by mutableStateOf(3)
     var streakMult by mutableStateOf(1.5f)
+    var clearChecks by mutableStateOf(4)
+    var reminderEnabled by mutableStateOf(true)
+    var reminderSound by mutableStateOf("chime")
+    var reminderVibration by mutableStateOf(true)
     var flipStyle by mutableStateOf(1)
     var ratingStyle by mutableStateOf(0)
     var showBorder by mutableStateOf(true)
@@ -59,6 +63,10 @@ object AppSettings {
         streakBonus = p.getBoolean("streakBonus", true)
         streakN = p.getInt("streakN", 3)
         streakMult = p.getFloat("streakMult", 1.5f)
+        clearChecks = p.getInt("clearChecks", 4)
+        reminderEnabled = p.getBoolean("reminderEnabled", true)
+        reminderSound = p.getString("reminderSound", "chime") ?: "chime"
+        reminderVibration = p.getBoolean("reminderVibration", true)
         flipStyle = p.getInt("flipStyle", 1)
         ratingStyle = p.getInt("ratingStyle", 0)
         showBorder = p.getBoolean("showBorder", true)
@@ -74,7 +82,12 @@ object AppSettings {
             .putInt("newPerDay", newPerDay)
             .putBoolean("carryOver", carryOver).putInt("carryPercent", carryPercent)
             .putBoolean("streakBonus", streakBonus).putInt("streakN", streakN)
-            .putFloat("streakMult", streakMult).putInt("flipStyle", flipStyle)
+            .putFloat("streakMult", streakMult)
+            .putInt("clearChecks", clearChecks)
+            .putBoolean("reminderEnabled", reminderEnabled)
+            .putString("reminderSound", reminderSound)
+            .putBoolean("reminderVibration", reminderVibration)
+            .putInt("flipStyle", flipStyle)
             .putInt("ratingStyle", ratingStyle).putBoolean("showBorder", showBorder)
             .putInt("cardTheme", cardTheme)
             .putBoolean("hintSeen", hintSeen).apply()
@@ -83,7 +96,9 @@ object AppSettings {
     fun reset() {
         base = 0; style = 0; intensity = 70; accent = 0L
         sessionSize = 20; newPerDay = 20; retryMissed = true; carryOver = true; carryPercent = 25
-        streakBonus = true; streakN = 3; streakMult = 1.5f; flipStyle = 1; ratingStyle = 0; showBorder = true
+        streakBonus = true; streakN = 3; streakMult = 1.5f; clearChecks = 4
+        reminderEnabled = true; reminderSound = "chime"; reminderVibration = true
+        flipStyle = 1; ratingStyle = 0; showBorder = true
         cardTheme = 0
     }
 }
@@ -191,13 +206,6 @@ fun SettingsContent() {
         }
 
         Section(
-            "New cards per day",
-            "How many brand-new cards can join your sets each day. Due cards always come first. If you reach the limit, new cards wait until tomorrow."
-        ) {
-            Choices(listOf("10" to 10, "20" to 20, "30" to 30, "50" to 50, "Unlimited" to 0), s.newPerDay) { v -> changed { s.newPerDay = v } }
-        }
-
-        Section(
             "How you answer",
             "Swipe: UP = Good (single tick), LEFT = Good too, DOWN = Again (cross), RIGHT = go back one card.\n" +
                 "Buttons: four buttons appear on the last face: Again, Hard, Good, Easy."
@@ -212,7 +220,7 @@ fun SettingsContent() {
 
         Section(
             "Bring missed cards back in later sets",
-            "ON: cards you got wrong mix into the next sets. OFF: every set has only new or due cards."
+            "ON: cards you got wrong mix into the next sets. OFF: wrong cards wait until all new cards have been introduced, then sets contain only wrong cards."
         ) {
             OnOff(s.carryOver) { v -> changed { s.carryOver = v } }
             if (s.carryOver) {
@@ -222,16 +230,26 @@ fun SettingsContent() {
         }
 
         Section(
-            "Reward correct streaks",
-            "ON: answer right several times in a row and the waiting time grows. OFF: every card follows the normal schedule only."
+            "Clear wrong cards after",
+            "A wrong card leaves your wrong-card pool after this many correct answers in a row in later sets. Any miss resets the count. Same-set retries do not count."
         ) {
-            OnOff(s.streakBonus) { v -> changed { s.streakBonus = v } }
-            if (s.streakBonus) {
-                Text("Correct answers in a row needed:")
-                Choices(listOf("2" to 2, "3" to 3, "4" to 4, "5" to 5), s.streakN) { v -> changed { s.streakN = v } }
-                Text("Waiting time is multiplied by:")
-                Choices(listOf("x1.25" to 1.25f, "x1.5" to 1.5f, "x2" to 2f), s.streakMult) { v -> changed { s.streakMult = v } }
+            Choices(listOf("2" to 2, "3" to 3, "4" to 4, "5" to 5), s.clearChecks) { v -> changed { s.clearChecks = v } }
+        }
+
+        Section(
+            "Reminders & notification sound",
+            "Reminders alert you at the date and time you set on wrong cards. The sound is built into the app and works the same on every phone."
+        ) {
+            Text("Master switch")
+            OnOff(s.reminderEnabled) { v -> changed { s.reminderEnabled = v } }
+            Text("Reminder sound")
+            Choices(ReminderTunes.all.map { it.label to it.key }, s.reminderSound) { v ->
+                changed { s.reminderSound = v }
+                playReminderTunePreview(ctx, v)
             }
+            OutlinedButton(onClick = { playReminderTunePreview(ctx, s.reminderSound) }) { Text("▶ Preview sound") }
+            Text("Vibration")
+            OnOff(s.reminderVibration) { v -> changed { s.reminderVibration = v } }
         }
 
         Section(

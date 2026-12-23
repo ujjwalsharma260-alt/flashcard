@@ -50,7 +50,9 @@ import com.flashcards.app.FaceView
 import com.flashcards.app.InkView
 import com.flashcards.app.ImageThumb
 import com.flashcards.app.AudioPlayButton
+import com.flashcards.app.ReminderScheduler
 import com.flashcards.app.ZoomDialog
+import com.flashcards.app.pickReminderDateTime
 import com.flashcards.app.toast
 
 private val swipeEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
@@ -73,7 +75,8 @@ fun StudyScreen(
     mode: Int,
     resumeBehavior: ResumeBehavior = ResumeBehavior.Ask,
     openDeck: () -> Unit,
-    back: () -> Unit
+    back: () -> Unit,
+    reminderIds: List<Long> = emptyList()
 ) {
     val ctx = LocalContext.current
     val dens = LocalDensity.current
@@ -92,6 +95,7 @@ fun StudyScreen(
         3 -> StudyMode.Weak
         4 -> StudyMode.MissedToday
         5 -> StudyMode.QuickRead
+        6 -> StudyMode.Reminder
         else -> StudyMode.DueAndNew
     }
 
@@ -111,7 +115,8 @@ fun StudyScreen(
             4 -> CardTheme.Lined
             else -> CardTheme.Black
         },
-        resumeBehavior = resumeBehavior
+        resumeBehavior = resumeBehavior,
+        reminderCardIds = reminderIds
     )
 
     val controller = remember { StudyModule.create(db, ctx) }
@@ -281,6 +286,18 @@ fun StudyScreen(
         }
     }
 
+    fun startNextSet() {
+        stopSpeedAndBrowse()
+        // After a set completes, progress is already saved. Continue keeps the
+        // saved deck progress (and never triggers the "Start over" reset).
+        val cfg = if (studyMode == StudyMode.DueAndNew) {
+            studyConfig.copy(resumeBehavior = ResumeBehavior.Continue)
+        } else studyConfig
+        scope.launch {
+            handle = controller.start(cfg)
+        }
+    }
+
     fun advanceFace() {
         val c = card
         if (c == null) return
@@ -421,6 +438,20 @@ fun StudyScreen(
         toast(ctx, if (c.fav == 1) "Favorite removed" else "Favorited")
     }
 
+    fun setReminderFor(ids: List<Long>) {
+        if (ids.isEmpty()) return
+        pickReminderDateTime(ctx) { at ->
+            scope.launch {
+                try {
+                    ReminderScheduler.setReminder(ctx, db, deckId, ids, at)
+                    toast(ctx, "Reminder set")
+                } catch (e: Exception) {
+                    toast(ctx, "Could not set reminder")
+                }
+            }
+        }
+    }
+
     // ============================
     // UI layout
     // ============================
@@ -431,6 +462,7 @@ fun StudyScreen(
         3 -> "Weak cards"
         4 -> "Missed today"
         5 -> "Quick read"
+        6 -> "Revision reminder"
         else -> ""
     }
 
@@ -468,7 +500,7 @@ fun StudyScreen(
 
             // ---- Content ----
             when {
-                card == null && total == 0 -> Box(
+                handle == null || (card == null && total == 0 && !state.isComplete) -> Box(
                     Modifier.weight(1f).fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) { Text("Loading...", color = grayText) }
@@ -478,10 +510,22 @@ fun StudyScreen(
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Nothing to study right now 🎉", color = Color.White, fontSize = 22.sp)
+                    Text(
+                        state.notice ?: "Nothing to study right now 🎉",
+                        color = Color.White,
+                        fontSize = if (state.notice != null) 18.sp else 22.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
                     Spacer(Modifier.height(18.dp))
-                    Button(onClick = openDeck) { Text("Browse cards") }
-                    Spacer(Modifier.height(8.dp))
+                    if (state.notice != null && !state.deckComplete) {
+                        Button(onClick = { startNextSet() }) { Text("Next set") }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                    if (!quick) {
+                        Button(onClick = openDeck) { Text("Browse cards") }
+                        Spacer(Modifier.height(8.dp))
+                    }
                     OutlinedButton(onClick = back) { Text("Back") }
                 }
 
@@ -505,12 +549,31 @@ fun StudyScreen(
                             Spacer(Modifier.height(8.dp))
                             OutlinedButton(onClick = back) { Text("Finish") }
                         } else {
-                            Text("Set $setNo complete! 🎉", color = Color.White, fontSize = 24.sp)
+                            Text("Set ${state.setNumber} complete! 🎉", color = Color.White, fontSize = 24.sp)
                             Spacer(Modifier.height(8.dp))
                             Text("You studied $total cards.", color = grayText)
+                            state.notice?.let { msg ->
+                                Spacer(Modifier.height(8.dp))
+                                Text(
+                                    msg,
+                                    color = Color(0xFFD0D0D6),
+                                    fontSize = 15.sp,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.padding(horizontal = 24.dp)
+                                )
+                            }
                             Spacer(Modifier.height(20.dp))
-                            Button(onClick = { setNo += 1; restartSession() }) { Text("Next set") }
-                            Spacer(Modifier.height(8.dp))
+                            if (state.wrongCardIds.isNotEmpty()) {
+                                OutlinedButton(onClick = { setReminderFor(state.wrongCardIds) }) {
+                                    val n = state.wrongCardIds.size
+                                    Text("⏰ Remind me to revise $n wrong card${if (n == 1) "" else "s"}")
+                                }
+                                Spacer(Modifier.height(8.dp))
+                            }
+                            if (!state.deckComplete) {
+                                Button(onClick = { startNextSet() }) { Text("Next set") }
+                                Spacer(Modifier.height(8.dp))
+                            }
                             OutlinedButton(onClick = back) { Text("Finish") }
                         }
                     }

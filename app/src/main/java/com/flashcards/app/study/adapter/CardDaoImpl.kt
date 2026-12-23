@@ -30,6 +30,12 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
         return fc?.let { toCard(it) }
     }
 
+    override suspend fun getDeckCards(deckId: Long): List<Card> {
+        val result = mutableListOf<Card>()
+        for (fc in dao.cardsOfDeck(deckId)) result.add(toCard(fc))
+        return result
+    }
+
     override suspend fun saveCard(card: Card) {
         // Convert domain Card back to Flashcard for Room
         val fc = toFlashcard(card)
@@ -93,9 +99,12 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
             misses = fc.misses,
             reps = fc.reps,
             lastReview = fc.lastReview,
+            lapses = fc.lapses,
             tags = fc.tags,
             suspended = fc.suspended,
-            fav = fc.fav
+            fav = fc.fav,
+            wrongEligibleSet = fc.wrongEligibleSet,
+            reminderAt = fc.reminderAt
         )
     }
 
@@ -109,7 +118,7 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
             interval = c.interval,
             ease = c.ease,
             reps = c.reps,
-            lapses = 0, // Not in domain Card yet
+            lapses = c.lapses,
             lastReview = c.lastReview,
             state = c.state,
             step = c.step,
@@ -118,7 +127,9 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
             created = System.currentTimeMillis(),
             bookmark = if (c.bookmarked) 1 else 0,
             streak = c.streak,
-            misses = c.misses
+            misses = c.misses,
+            wrongEligibleSet = c.wrongEligibleSet,
+            reminderAt = c.reminderAt
         )
     }
 }

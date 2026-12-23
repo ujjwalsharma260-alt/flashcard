@@ -35,7 +35,9 @@ data class Flashcard(
     @ColumnInfo(defaultValue = "0") val created: Long = System.currentTimeMillis(),
     @ColumnInfo(defaultValue = "0") val bookmark: Int = 0,
     @ColumnInfo(defaultValue = "0") val streak: Int = 0,
-    @ColumnInfo(defaultValue = "0") val misses: Int = 0
+    @ColumnInfo(defaultValue = "0") val misses: Int = 0,
+    @ColumnInfo(defaultValue = "0") val wrongEligibleSet: Int = 0,
+    @ColumnInfo(defaultValue = "0") val reminderAt: Long = 0
 )
 
 /** One piece of content on one face. type: TEXT, LATEX, IMAGE, AUDIO (data = file name for IMAGE/AUDIO). */
@@ -66,7 +68,7 @@ interface AppDao {
 
     @Query("SELECT d.id AS id, d.name AS name, d.folder AS folder, " +
         "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id) AS total, " +
-        "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id AND c.state<>0 AND c.suspended=0 AND c.due<=:now) AS due, " +
+        "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id AND c.suspended=0 AND c.misses>0) AS due, " +
         "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id AND c.state=0 AND c.suspended=0) AS fresh " +
         "FROM Deck d ORDER BY d.folder COLLATE NOCASE, d.name COLLATE NOCASE")
     fun decks(now: Long): Flow<List<DeckInfo>>
@@ -132,6 +134,11 @@ interface AppDao {
 
     @Query("UPDATE Flashcard SET fav=:v WHERE id IN (:ids)") suspend fun setFav(ids: List<Long>, v: Int)
     @Query("UPDATE Flashcard SET suspended=:v WHERE id IN (:ids)") suspend fun setSusp(ids: List<Long>, v: Int)
+    @Query("UPDATE Flashcard SET reminderAt=:at WHERE id IN (:ids)") suspend fun setReminder(ids: List<Long>, at: Long)
+    @Query("UPDATE Flashcard SET reminderAt=0 WHERE id IN (:ids)") suspend fun clearReminder(ids: List<Long>)
+    @Query("SELECT * FROM Flashcard WHERE deckId=:deck AND reminderAt=:at AND reminderAt>0") suspend fun cardsWithReminderAt(deck: Long, at: Long): List<Flashcard>
+    @Query("SELECT * FROM Flashcard WHERE reminderAt>:after ORDER BY reminderAt") suspend fun futureReminders(after: Long): List<Flashcard>
+    @Query("SELECT * FROM Deck WHERE id=:id") suspend fun deck(id: Long): Deck?
     @Query("UPDATE Flashcard SET deckId=:deck WHERE id IN (:ids)") suspend fun setDeck(ids: List<Long>, deck: Long)
     @Query("SELECT id, tags FROM Flashcard WHERE id IN (:ids)") suspend fun tagsOf(ids: List<Long>): List<IdTags>
     @Query("UPDATE Flashcard SET tags=:tags WHERE id=:id") suspend fun setTags(id: Long, tags: String)
@@ -173,14 +180,21 @@ val MIGRATION_4_5 = object : Migration(4, 5) {
     }
 }
 
-@Database(entities = [Deck::class, Flashcard::class, Item::class, ReviewLog::class], version = 5, exportSchema = false)
+val MIGRATION_5_6 = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE Flashcard ADD COLUMN wrongEligibleSet INTEGER NOT NULL DEFAULT 0")
+        db.execSQL("ALTER TABLE Flashcard ADD COLUMN reminderAt INTEGER NOT NULL DEFAULT 0")
+    }
+}
+
+@Database(entities = [Deck::class, Flashcard::class, Item::class, ReviewLog::class], version = 6, exportSchema = false)
 abstract class Db : RoomDatabase() {
     abstract fun dao(): AppDao
     companion object {
         @Volatile private var inst: Db? = null
         fun get(ctx: Context): Db = inst ?: synchronized(this) {
             inst ?: Room.databaseBuilder(ctx.applicationContext, Db::class.java, "flashcards.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { inst = it }
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6).build().also { inst = it }
         }
     }
 }
