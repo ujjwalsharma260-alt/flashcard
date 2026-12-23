@@ -18,20 +18,30 @@ jobs:
         with:
           gradle-version: "8.7"
       - name: Run unit tests
+        shell: bash
         run: gradle test --no-daemon 2>&1 | tee test-output.log
       - name: Show test failures
         if: failure()
         run: |
-          grep -hE "e: file|FAILED|Execution failed|AssertionError|expected|error:|What went wrong|Caused by" test-output.log build-debug.log build-release.log 2>/dev/null | tail -60 | while IFS= read -r line; do
-            echo "::error::$line"
+          for f in test-output.log build-debug.log build-release.log; do
+            [ -f "$f" ] || continue
+            grep -nE "FAILURE:|What went wrong|Execution failed|Caused by:|^> |e: file|error:|FAILED|AssertionError|expected" "$f" | tail -40 | while IFS= read -r line; do
+              echo "::error title=$f::$line"
+            done
           done || true
-      - run: gradle assembleDebug --no-daemon 2>&1 | tee build-debug.log
-      - run: gradle assembleRelease --no-daemon 2>&1 | tee build-release.log
+      - name: Build debug APK
+        shell: bash
+        run: gradle assembleDebug --no-daemon 2>&1 | tee build-debug.log
+      - name: Build release APK
+        if: success()
+        shell: bash
+        run: gradle assembleRelease --no-daemon 2>&1 | tee build-release.log
         continue-on-error: true
       - uses: actions/upload-artifact@v4
         with:
           name: flashcards-apk
           path: app/build/outputs/apk/*/*.apk
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: always()
         with:
