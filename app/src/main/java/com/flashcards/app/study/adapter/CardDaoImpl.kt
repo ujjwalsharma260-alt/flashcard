@@ -18,7 +18,11 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
         // Room doesn't have a direct query for all cards with full scheduling fields,
         // so we observe the deck's Flashcards and map them.
         val flashcards = dao.cardsOfDeck(deckId)
-        emit(flashcards.map { toCard(it) })
+        val cards = mutableListOf<Card>()
+        for (fc in flashcards) {
+            cards.add(toCard(fc))
+        }
+        emit(cards)
     }
 
     override suspend fun getCard(id: Long): Card? {
@@ -69,12 +73,16 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
     }
 
     /** Convert Room Flashcard → domain Card. */
-    private fun toCard(fc: com.flashcards.app.Flashcard): Card {
+    private suspend fun toCard(fc: com.flashcards.app.Flashcard): Card {
+        val items = dao.items(fc.id)
+        val textTypes = listOf("TEXT", "LATEX")
+        val frontItems = items.filter { it.face == 0 && it.type in textTypes }
+        val backItems = items.filter { it.face == 1 && it.type in textTypes }
         return Card(
             id = fc.id,
             deckId = fc.deckId,
-            front = "", // Filled by getItems() call in real usage
-            back = "",
+            front = frontItems.map { it.data }.joinToString("\n"),
+            back = backItems.map { it.data }.joinToString("\n"),
             bookmarked = fc.bookmark == 1,
             dueAt = fc.due,
             interval = fc.interval,
