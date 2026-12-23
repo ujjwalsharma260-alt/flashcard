@@ -226,15 +226,15 @@ fun StudyScreen(
 
     // --- Navigation helpers ---
 
+    fun stopSpeedAndBrowse() {
+        speedActive = false
+        browseActive = false
+    }
+
     fun finishSession() {
         stopSpeedAndBrowse()
         scope.launch { handle?.finish() }
         back()
-    }
-
-    fun stopSpeedAndBrowse() {
-        speedActive = false
-        browseActive = false
     }
 
     fun advanceFace() {
@@ -797,7 +797,7 @@ fun StudyScreen(
                             onValueChange = { v -> skipText = v.filter { it.isDigit() }.take(6) },
                             singleLine = true,
                             label = { Text("Card number") },
-                            keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
+                            keyboardOptions = androidx.compose.ui.text.input.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number)
                         )
                     }
                 },

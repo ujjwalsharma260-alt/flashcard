@@ -2,6 +2,7 @@ package com.flashcards.app.study.adapter
 
 import android.content.Context
 import com.flashcards.app.Resume
+import com.flashcards.app.SavedSession
 import com.flashcards.app.study.ResumeDao
 import com.flashcards.app.study.ResumeState
 import com.flashcards.app.study.StudyMode
@@ -24,7 +25,7 @@ class ResumeDaoImpl(private val context: Context) : ResumeDao {
         Resume.clear(context, deckId, mode.ordinal)
     }
 
-    private fun toState(saved: com.flashcards.app.Resume.SavedSession, deckId: Long, mode: StudyMode): ResumeState {
+    private fun toState(saved: SavedSession, deckId: Long, mode: StudyMode): ResumeState {
         return ResumeState(
             deckId = deckId,
             mode = mode,
@@ -34,8 +35,8 @@ class ResumeDaoImpl(private val context: Context) : ResumeDao {
         )
     }
 
-    private fun toSavedSession(state: ResumeState): com.flashcards.app.Resume.SavedSession {
-        return com.flashcards.app.Resume.SavedSession(
+    private fun toSavedSession(state: ResumeState): SavedSession {
+        return SavedSession(
             order = state.seenCardIds,
             answered = state.seenCardIds.toSet(),
             pos = state.cardIndex,
