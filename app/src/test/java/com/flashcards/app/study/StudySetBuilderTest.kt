@@ -8,7 +8,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 import kotlin.test.assertContains
-import kotlin.test.assertNotContains
 
 /**
  * Unit tests for [StudySetBuilderImpl] using fake DAOs and a controllable clock.
@@ -168,7 +167,7 @@ class StudySetBuilderTest {
 
         val result = b.buildSet(1, 2)
 
-        assertNotContains(result.cardIds, 1L)
+        assertFalse(result.cardIds.contains(1L))
         assertEquals(10, result.cardIds.size)
     }
 
@@ -195,7 +194,7 @@ class StudySetBuilderTest {
 
         val result = b.buildSet(1, 2)
 
-        assertNotContains(result.cardIds, 1L)
+        assertFalse(result.cardIds.contains(1L))
         assertEquals((11L..20L).toList(), result.cardIds)
     }
 
@@ -236,7 +235,7 @@ class StudySetBuilderTest {
         assertEquals(2, ids.size)
         assertContains(ids, 1L)
         assertContains(ids, 3L)
-        assertNotContains(ids, 2L)
+        assertFalse(ids.contains(2L))
     }
 
     @Test
