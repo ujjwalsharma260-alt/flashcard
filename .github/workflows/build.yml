@@ -25,9 +25,11 @@ jobs:
         run: |
           for f in test-output.log build-debug.log build-release.log; do
             [ -f "$f" ] || continue
-            grep -nE "FAILURE:|What went wrong|Execution failed|Caused by:|^> |e: file|error:|FAILED|AssertionError|expected" "$f" | tail -40 | while IFS= read -r line; do
-              echo "::error title=$f::$line"
-            done
+            grep -nE "FAILURE:|What went wrong|Execution failed|Caused by:|Exception|Error|e: file|error:|FAILED|AssertionError|expected|at com\.flashcards" "$f" \
+              | grep -vE "^[0-9]+:> Task |Starting a Gradle Daemon|BUILD FAILED|1 actionable task" \
+              | tail -60 | while IFS= read -r line; do
+                  echo "::error title=$f::$line"
+                done
           done || true
       - name: Build debug APK
         shell: bash
