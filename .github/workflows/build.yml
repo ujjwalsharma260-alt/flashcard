@@ -44,6 +44,12 @@ jobs:
         run: gradle assembleRelease --no-daemon 2>&1 | tee build-release.log
         continue-on-error: true
       - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: test-output-log
+          path: test-output.log
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
         with:
           name: flashcards-apk
           path: app/build/outputs/apk/*/*.apk
