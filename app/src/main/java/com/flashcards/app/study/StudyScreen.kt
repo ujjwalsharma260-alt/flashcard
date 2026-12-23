@@ -699,7 +699,7 @@ fun StudyScreen(
         }
 
         // Hint overlay
-        if (card != null && total > 0 && !state.isComplete) {
+        if (card != null && total > 0 && !state.isComplete && !com.flashcards.app.AppSettings.hintSeen) {
             Box(
                 Modifier.fillMaxSize().background(Color(0xE8000000)).clickable { },
                 contentAlignment = Alignment.Center
