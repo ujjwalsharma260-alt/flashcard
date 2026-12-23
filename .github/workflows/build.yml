@@ -22,11 +22,11 @@ jobs:
       - name: Show test failures
         if: failure()
         run: |
-          grep -E "e: file|FAILED|Execution failed|AssertionError|expected|error:" test-output.log | tail -40 | while IFS= read -r line; do
+          grep -hE "e: file|FAILED|Execution failed|AssertionError|expected|error:|What went wrong|Caused by" test-output.log build-debug.log build-release.log 2>/dev/null | tail -60 | while IFS= read -r line; do
             echo "::error::$line"
           done || true
-      - run: gradle assembleDebug --no-daemon
-      - run: gradle assembleRelease --no-daemon
+      - run: gradle assembleDebug --no-daemon 2>&1 | tee build-debug.log
+      - run: gradle assembleRelease --no-daemon 2>&1 | tee build-release.log
         continue-on-error: true
       - uses: actions/upload-artifact@v4
         with:
