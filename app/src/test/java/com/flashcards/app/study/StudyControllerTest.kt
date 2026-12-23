@@ -343,6 +343,24 @@ class StudyControllerTest {
     }
 
     @Test
+    fun toggleBookmarkTwiceUpdatesLiveStateAndRestoresState() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1, bookmarked = false))
+            saveCard(card(2))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, fixedIds = listOf(1L, 2L))
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.toggleBookmark(1L)
+        assertTrue(handle.state.first().card?.bookmarked == true)
+        assertTrue(assertNotNull(cardDao.getCard(1)).bookmarked)
+
+        handle.toggleBookmark(1L)
+        assertFalse(handle.state.first().card?.bookmarked == true)
+        assertFalse(assertNotNull(cardDao.getCard(1)).bookmarked)
+    }
+
+    @Test
     fun resumeBehaviorAskDoesNotRestorePosition() = runTest {
         val resumeDao = FakeResumeDao().apply {
             save(

@@ -51,7 +51,7 @@ class StudyControllerImpl(
 
         return SessionHandleImpl(
             config = config,
-            cards = cards,
+            cards = cards.toMutableList(),
             position = startPosition,
             answered = answered,
             cardDao = cardDao,
@@ -88,7 +88,7 @@ class StudyControllerImpl(
      */
     private inner class SessionHandleImpl(
         private val config: StudyConfig,
-        private val cards: List<Card>,
+        private val cards: MutableList<Card>,
         private var position: Int,
         private val answered: MutableSet<Long>,
         private val cardDao: CardDao,
@@ -127,6 +127,8 @@ class StudyControllerImpl(
                 lastReview = clock.now()
             )
             cardDao.saveCard(updated)
+            val index = cards.indexOfFirst { it.id == current.id }
+            if (index >= 0) cards[index] = updated
 
             // Advance to the next unanswered card.
             position = nextUnanswered(position + 1)
@@ -135,8 +137,10 @@ class StudyControllerImpl(
         }
 
         override suspend fun toggleBookmark(cardId: Long) {
-            val current = cards.find { it.id == cardId } ?: return
-            val updated = current.copy(bookmarked = !current.bookmarked)
+            val index = cards.indexOfFirst { it.id == cardId }
+            if (index < 0) return
+            val updated = cards[index].copy(bookmarked = !cards[index].bookmarked)
+            cards[index] = updated
             cardDao.saveCard(updated)
             refreshState()
         }
