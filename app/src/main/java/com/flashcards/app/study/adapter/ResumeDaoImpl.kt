@@ -38,7 +38,7 @@ class ResumeDaoImpl(private val context: Context) : ResumeDao {
     private fun toSavedSession(state: ResumeState): SavedSession {
         return SavedSession(
             order = state.seenCardIds,
-            answered = state.seenCardIds.toSet(),
+            answered = state.seenCardIds.map { it.toInt() }.toSet(),
             pos = state.cardIndex,
             total = state.seenCardIds.size,
             missed = emptySet(),
