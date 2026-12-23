@@ -4,6 +4,7 @@ import com.flashcards.app.study.Card
 import com.flashcards.app.study.CardDao
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 
 /**
  * In-memory fake [CardDao] for unit tests and quick dev iteration.
@@ -17,9 +18,8 @@ class FakeCardDao : CardDao {
     private var nextId = 1L
 
     private val _cardsFlow = MutableStateFlow(emptyList<Card>())
-    override val getCards: (Long) -> Flow<List<Card>> = { deckId ->
+    override fun getCards(deckId: Long): Flow<List<Card>> =
         _cardsFlow.map { it.filter { it.deckId == deckId }.sortedBy { it.dueAt } }
-    }
 
     override suspend fun getCard(id: Long): Card? = cards[id]
 

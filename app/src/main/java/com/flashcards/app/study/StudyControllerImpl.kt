@@ -42,8 +42,10 @@ class StudyControllerImpl(
         val answered = mutableSetOf<Long>()
         if (config.resumeBehavior == ResumeBehavior.Continue) {
             resumeDao?.load(config.deckId, config.mode)?.let { saved ->
-                startPosition = min(saved.cardIndex.coerceIn(0, cards.size - 1), cards.size - 1)
-                answered.addAll(saved.seenCardIds)
+                if (cards.isNotEmpty()) {
+                    startPosition = min(saved.cardIndex.coerceIn(0, cards.size - 1), cards.size - 1)
+                    answered.addAll(saved.seenCardIds)
+                }
             }
         }
 
@@ -99,13 +101,13 @@ class StudyControllerImpl(
         private var isFlipped = false
 
         private val _state = MutableStateFlow(SessionState(
-            card = cards.firstOrNull(),
+            card = cards.getOrNull(position),
             isFlipped = false,
-            progress = "0 of ${cards.size}",
-            isComplete = cards.isEmpty(),
-            position = 0,
+            progress = "$position of ${cards.size}",
+            isComplete = cards.isEmpty() || position >= cards.size,
+            position = position,
             total = cards.size,
-            canGoBack = false
+            canGoBack = position > 0
         ))
 
         override val state: Flow<SessionState> = _state.asStateFlow()

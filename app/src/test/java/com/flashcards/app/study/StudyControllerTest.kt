@@ -30,6 +30,8 @@ class StudyControllerTest {
         deckId: Long = 1,
         state: Int = 0,
         dueAt: Long = 0,
+        interval: Double = 0.0,
+        ease: Double = 2.5,
         streak: Int = 0,
         misses: Int = 0,
         reps: Int = 0,
@@ -43,6 +45,8 @@ class StudyControllerTest {
         back = "Back $id",
         bookmarked = bookmarked,
         dueAt = dueAt,
+        interval = interval,
+        ease = ease,
         state = state,
         streak = streak,
         misses = misses,
@@ -149,7 +153,7 @@ class StudyControllerTest {
             saveCard(card(2))
         }
         val scheduler = FakeScheduler().apply {
-            setResponse(1, Rating.Again, ScheduledCard(cardId = 1, dueAt = 5000, interval = 1, ease = 1.3f))
+            setResponse(1, Rating.Again, ScheduledCard(cardId = 1, dueAt = 5000, interval = 1, ease = 1.25f))
         }
         val controller = controllerWith3Cards(cardDao = cardDao, scheduler = scheduler, fixedIds = listOf(1L, 2L))
 
@@ -159,7 +163,7 @@ class StudyControllerTest {
         val saved = assertNotNull(cardDao.getCard(1))
         assertEquals(5000L, saved.dueAt)
         assertEquals(1.0, saved.interval)
-        assertEquals(1.3, saved.ease)
+        assertEquals(1.25, saved.ease)
     }
 
     @Test
@@ -169,19 +173,32 @@ class StudyControllerTest {
             saveCard(card(2))
             saveCard(card(3))
         }
+        // Card 2 was already answered in a previous session; card 1 is next.
+        val resumeDao = FakeResumeDao().apply {
+            save(
+                ResumeState(
+                    deckId = 1,
+                    mode = StudyMode.DueAndNew,
+                    cardIndex = 0,
+                    seenCardIds = listOf(2L),
+                    savedAt = 999
+                )
+            )
+        }
         val scheduler = FakeScheduler()
-        val controller = controllerWith3Cards(cardDao = cardDao, scheduler = scheduler, fixedIds = listOf(1L, 2L, 3L))
+        val controller = controllerWith3Cards(
+            cardDao = cardDao, resumeDao = resumeDao, scheduler = scheduler,
+            fixedIds = listOf(1L, 2L, 3L)
+        )
 
         val handle = controller.start(StudyConfig(deckId = 1))
 
-        // Rate card 1 → position advances to card 2.
+        // Rate card 1 → skip over already-answered card 2 → land on card 3.
         handle.rate(Rating.Good)
-        assertEquals(2L, handle.state.first().card?.id)
-
-        // Rate card 2 → position advances to card 3 (skips nothing new).
-        handle.rate(Rating.Good)
-        assertEquals(3L, handle.state.first().card?.id)
-        assertTrue(handle.state.first().isComplete)
+        val state = handle.state.first()
+        assertEquals(2, state.position)
+        assertEquals(3L, state.card?.id)
+        assertFalse(state.isComplete)
     }
 
     // ── flip() ───────────────────────────────────────────────────────
@@ -192,9 +209,9 @@ class StudyControllerTest {
         val handle = controller.start(StudyConfig(deckId = 1))
 
         assertFalse(handle.state.first().isFlipped)
-        handle.flip(1)
+        handle.flip(1L)
         assertTrue(handle.state.first().isFlipped)
-        handle.flip(1)
+        handle.flip(1L)
         assertFalse(handle.state.first().isFlipped)
     }
 
@@ -241,8 +258,8 @@ class StudyControllerTest {
         val controller = controllerWith3Cards(resumeDao = resumeDao)
         val handle = controller.start(StudyConfig(deckId = 1, mode = StudyMode.DueAndNew))
 
-        handle.next() // position 1
-        handle.rate(Rating.Good) // position 2, card 1 answered
+        handle.rate(Rating.Good) // card 1 answered, position 1
+        handle.next() // position 2
 
         handle.finish()
 
@@ -265,7 +282,7 @@ class StudyControllerTest {
     }
 
     @Test
-    fun resumeBehaviorContinueLoadsSavedPosition() = runTest {
+    fun defaultResumeBehaviorContinueLoadsSavedPosition() = runTest {
         val resumeDao = FakeResumeDao().apply {
             save(
                 ResumeState(
@@ -284,9 +301,8 @@ class StudyControllerTest {
         }
         val controller = controllerWith3Cards(cardDao = cardDao, resumeDao = resumeDao)
 
-        val handle = controller.start(
-            StudyConfig(deckId = 1, resumeBehavior = ResumeBehavior.Continue)
-        )
+        // No resumeBehavior passed → default must be Continue so saved position restores.
+        val handle = controller.start(StudyConfig(deckId = 1))
 
         val state = handle.state.first()
         assertEquals(2, state.position)
@@ -345,8 +361,10 @@ class StudyControllerTest {
         }
         val controller = controllerWith3Cards(cardDao = cardDao, resumeDao = resumeDao)
 
-        // Default resumeBehavior is Ask — saved state must be ignored.
-        val handle = controller.start(StudyConfig(deckId = 1))
+        // Ask means the UI will prompt; the controller must not auto-restore.
+        val handle = controller.start(
+            StudyConfig(deckId = 1, resumeBehavior = ResumeBehavior.Ask)
+        )
 
         val state = handle.state.first()
         assertEquals(0, state.position)
