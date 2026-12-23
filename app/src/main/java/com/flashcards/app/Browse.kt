@@ -471,7 +471,7 @@ fun DeckScreen(
                             }
                             if (deckId != 0L) {
                                 Text("Study", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-                                DropdownMenuItem(text = { Text("Browse / edit cards") }, onClick = { tileMenu = 0L; open(d.id) })
+                                DropdownMenuItem(text = { Text("Browse / edit cards") }, onClick = { menu = false })
                                 Divider()
 
                                 Text("Import", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
@@ -518,7 +518,7 @@ fun DeckScreen(
                                 DropdownMenuItem(text = { Text("Merge into another deck…") }, onClick = { menu = false; mergeDialog = true })
                                 Divider()
 
-                                DropdownMenuItem(text = { Text("Delete deck") }, onClick = { menu = false; deleteTarget = d })
+                                DropdownMenuItem(text = { Text("Delete deck") }, onClick = { menu = false; confirmDeleteDeck = true })
                             }
                         }
                     }

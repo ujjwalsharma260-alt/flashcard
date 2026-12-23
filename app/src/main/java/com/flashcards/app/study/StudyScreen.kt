@@ -123,6 +123,8 @@ fun StudyScreen(
     }
 
     var face by remember { mutableStateOf(0) }
+    val rot = remember { Animatable(0f) }
+    val fade = remember { Animatable(1f) }
     LaunchedEffect(state.isFlipped) {
         val isFlipped = state.isFlipped
         face = if (isFlipped) 1 else 0
@@ -170,8 +172,6 @@ fun StudyScreen(
     LaunchedEffect(key1 = state.position, key2 = face) { scrollMode = false }
     BackHandler(enabled = scrollMode) { scrollMode = false }
 
-    val rot = remember { Animatable(0f) }
-    val fade = remember { Animatable(1f) }
     val offX = remember { Animatable(0f) }
     val offY = remember { Animatable(0f) }
 
@@ -302,7 +302,7 @@ fun StudyScreen(
                 launch { fade.animateTo(0f, tween(dur)) }
             }
             // Wait for fly-off animation to complete before advancing
-            delay(if (anim) dur + 20 else 20)
+            delay((if (anim) dur + 20 else 20).toLong())
             iconType = icon
             iconTrigger += 1
             // Show feedback icon on current card, then advance
