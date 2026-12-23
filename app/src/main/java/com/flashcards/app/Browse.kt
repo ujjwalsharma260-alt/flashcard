@@ -64,7 +64,7 @@ fun HomeScreen(
     val dao = db.dao()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val flow = remember { dao.decks(System.currentTimeMillis()) }
+    val flow = remember { dao.decks() }
     val decks by flow.collectAsState(emptyList())
     var q by rememberSaveable { mutableStateOf("") }
     var searchOpen by rememberSaveable { mutableStateOf(false) }
@@ -347,7 +347,7 @@ fun DeckScreen(
     val dao = db.dao()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val infoFlow = remember { dao.decks(System.currentTimeMillis()) }
+    val infoFlow = remember { dao.decks() }
     val infos by infoFlow.collectAsState(emptyList())
     val info = infos.firstOrNull { it.id == deckId }
     var q by rememberSaveable { mutableStateOf(initialQuery) }

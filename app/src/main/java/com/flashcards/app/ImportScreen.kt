@@ -51,7 +51,7 @@ fun ImportScreen(db: Db, startDeck: Long, text: String, back: () -> Unit) {
     }
     val result = remember(rows, skipHeader) { Csv.analyze(rows, skipHeader) }
 
-    val deckFlow = remember { dao.decks(0L) }
+    val deckFlow = remember { dao.decks() }
     val decks by deckFlow.collectAsState(emptyList())
     var target by remember { mutableStateOf(startDeck) }
     var newName by remember { mutableStateOf("Imported") }

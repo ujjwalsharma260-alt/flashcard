@@ -71,7 +71,7 @@ interface AppDao {
         "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id AND c.suspended=0 AND c.misses>0) AS due, " +
         "(SELECT COUNT(*) FROM Flashcard c WHERE c.deckId=d.id AND c.state=0 AND c.suspended=0) AS fresh " +
         "FROM Deck d ORDER BY d.folder COLLATE NOCASE, d.name COLLATE NOCASE")
-    fun decks(now: Long): Flow<List<DeckInfo>>
+    fun decks(): Flow<List<DeckInfo>>
 
     @Insert suspend fun insertCard(c: Flashcard): Long
     @Update suspend fun updateCard(c: Flashcard)
