@@ -274,7 +274,8 @@ fun StudyScreen(
 
     fun restartSession() {
         stopSpeedAndBrowse()
-        setNo = 1
+        // NOTE: setNo is managed by the caller — "Next set" increments it,
+        // "Read again" resets it to 1. Do NOT reset here.
         scope.launch {
             handle = controller.start(studyConfig)
         }
