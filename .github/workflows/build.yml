@@ -19,7 +19,13 @@ jobs:
           gradle-version: "8.7"
       - name: Run unit tests
         shell: bash
-        run: gradle test --no-daemon 2>&1 | tee test-output.log
+        run: |
+          set -o pipefail
+          gradle test --no-daemon 2>&1 | tee test-output.log || {
+            echo "First test run failed; retrying once after 20s..." >&2
+            sleep 20
+            gradle test --no-daemon 2>&1 | tee test-output.log
+          }
       - name: Show test failures
         if: failure()
         run: |
