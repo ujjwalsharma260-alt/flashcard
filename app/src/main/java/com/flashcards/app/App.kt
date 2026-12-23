@@ -47,13 +47,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.flashcards.app.study.ResumeBehavior
 import com.flashcards.app.study.StudyScreen
 
 sealed class Screen {
     object Home : Screen()
     data class DeckS(val id: Long, val q: String = "") : Screen()
     data class Edit(val deckId: Long, val cardId: Long, val ink: Boolean = false) : Screen()
-    data class Review(val deckId: Long, val mode: Int = 0) : Screen()
+    data class Review(val deckId: Long, val mode: Int = 0, val resumeBehavior: ResumeBehavior = ResumeBehavior.Ask) : Screen()
     object Settings : Screen()
     object Help : Screen()
     data class Import(val deckId: Long, val text: String) : Screen()
@@ -132,7 +133,7 @@ fun AppRoot(db: Db, dark: Boolean, theme: Int, onTheme: (Int) -> Unit) {
             is Screen.Home -> HomeScreen(
                 db, theme, onTheme,
                 { stack.add(Screen.DeckS(it)) },
-                { id, m -> stack.add(Screen.Review(id, m)) },
+                { id, m, rb -> stack.add(Screen.Review(id, m, rb)) },
                 { q -> stack.add(Screen.DeckS(0L, q)) },
                 { d, c -> stack.add(Screen.Edit(d, c)) },
                 { d, t -> stack.add(Screen.Import(d, t)) },
@@ -144,12 +145,12 @@ fun AppRoot(db: Db, dark: Boolean, theme: Int, onTheme: (Int) -> Unit) {
                 db, cur.id, cur.q, { pop() },
                 { d, c -> stack.add(Screen.Edit(d, c)) },
                 { d -> stack.add(Screen.Edit(d, 0L, true)) },
-                { m -> stack.add(Screen.Review(cur.id, m)) },
+                { m, rb -> stack.add(Screen.Review(cur.id, m, rb)) },
                 { t -> stack.add(Screen.Import(cur.id, t)) }
             )
             is Screen.Edit -> EditorScreen(db, cur.deckId, cur.cardId, cur.ink, dark) { pop() }
             is Screen.Review -> StudyScreen(
-                db, cur.deckId, cur.mode,
+                db, cur.deckId, cur.mode, cur.resumeBehavior,
                 { pop(); stack.add(Screen.DeckS(cur.deckId)) },
                 { pop() }
             )

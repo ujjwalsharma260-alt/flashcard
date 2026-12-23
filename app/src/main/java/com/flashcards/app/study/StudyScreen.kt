@@ -71,6 +71,7 @@ fun StudyScreen(
     db: Db,
     deckId: Long,
     mode: Int,
+    resumeBehavior: ResumeBehavior = ResumeBehavior.Ask,
     openDeck: () -> Unit,
     back: () -> Unit
 ) {
@@ -109,7 +110,8 @@ fun StudyScreen(
             3 -> CardTheme.Paper
             4 -> CardTheme.Lined
             else -> CardTheme.Black
-        }
+        },
+        resumeBehavior = resumeBehavior
     )
 
     val controller = remember { StudyModule.create(db, ctx) }
@@ -339,7 +341,9 @@ fun StudyScreen(
 
     fun release(dx: Float, dy: Float) {
         val cd = card
-        val isLast = cd == null
+        val faceList = cd?.let { listOfNotNull(it.front, it.back).filter { it.isNotEmpty() } } ?: emptyList()
+        val fi = if (faceList.isEmpty()) 0 else face.coerceIn(0, faceList.lastIndex)
+        val isLast = faceList.isEmpty() || fi >= faceList.lastIndex
         val vertical = abs(dy) > abs(dx)
 
         if (speedActive || browseActive) {
@@ -531,10 +535,14 @@ fun StudyScreen(
                                 translationX = offX.value
                                 translationY = offY.value
                                 rotationZ = offX.value / 60f
-                                rotationY = rot.value
+                                val r = rot.value
+                                rotationY = r
+                                // When the card is past 90° the back face is toward the viewer,
+                                // which mirrors the content. Counter-mirror so text reads correctly.
+                                val sx = if (r > 90f && r < 270f) -1f else 1f
                                 alpha = fade.value
                                 cameraDistance = 12f * dens.density
-                                scaleX = 0.97f + 0.03f * fade.value
+                                scaleX = sx * (0.97f + 0.03f * fade.value)
                                 scaleY = 0.97f + 0.03f * fade.value
                             }
                             .clip(RoundedCornerShape(28.dp))

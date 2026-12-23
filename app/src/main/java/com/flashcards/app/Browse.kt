@@ -11,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.flashcards.app.study.ResumeBehavior
 import kotlin.math.max
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
@@ -57,7 +58,7 @@ fun CardRowItem(r: CardRow, selected: Boolean, showDeck: Boolean, onClick: () ->
 @Composable
 fun HomeScreen(
     db: Db, theme: Int, onTheme: (Int) -> Unit,
-    open: (Long) -> Unit, study: (Long, Int) -> Unit, browse: (String) -> Unit, editCard: (Long, Long) -> Unit, importText: (Long, String) -> Unit,
+    open: (Long) -> Unit, study: (Long, Int, ResumeBehavior) -> Unit, browse: (String) -> Unit, editCard: (Long, Long) -> Unit, importText: (Long, String) -> Unit,
     openSettings: () -> Unit, openHelp: () -> Unit, openKolb: () -> Unit
 ) {
     val dao = db.dao()
@@ -314,21 +315,21 @@ fun HomeScreen(
                 if (selectedDeckId > 0) {
                     val deckId = selectedDeckId
                     Resume.clear(ctx, deckId, 0)
-                    study(deckId, 0)
+                    study(deckId, 0, ResumeBehavior.Fresh)
                 }
             })
             DropdownMenuItem(text = { Text("Continue from where we left off") }, onClick = {
                 showDeckOptions = false
                 if (selectedDeckId > 0) {
                     val deckId = selectedDeckId
-                    study(deckId, 0)
+                    study(deckId, 0, ResumeBehavior.Continue)
                 }
             })
             DropdownMenuItem(text = { Text("Review all cards in series") }, onClick = {
                 showDeckOptions = false
                 if (selectedDeckId > 0) {
                     val deckId = selectedDeckId
-                    study(deckId, 5)
+                    study(deckId, 5, ResumeBehavior.Ask)
                 }
             })
         } },
@@ -341,7 +342,7 @@ fun HomeScreen(
 @Composable
 fun DeckScreen(
     db: Db, deckId: Long, initialQuery: String, back: () -> Unit,
-    edit: (Long, Long) -> Unit, newInk: (Long) -> Unit, study: (Int) -> Unit, importText: (String) -> Unit
+    edit: (Long, Long) -> Unit, newInk: (Long) -> Unit, study: (Int, ResumeBehavior) -> Unit, importText: (String) -> Unit
 ) {
     val dao = db.dao()
     val ctx = LocalContext.current
@@ -549,17 +550,17 @@ fun DeckScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                        Button(onClick = { study(0) }, enabled = ready > 0, modifier = Modifier.fillMaxWidth()) {
+                        Button(onClick = { study(0, ResumeBehavior.Ask) }, enabled = ready > 0, modifier = Modifier.fillMaxWidth()) {
                             Text("Study  (" + (if (setSize in 1 until ready) setSize else ready) + " cards)")
                         }
-                        OutlinedButton(onClick = { study(5) }, enabled = (info?.total ?: 0) > 0, modifier = Modifier.fillMaxWidth()) {
+                        OutlinedButton(onClick = { study(5, ResumeBehavior.Ask) }, enabled = (info?.total ?: 0) > 0, modifier = Modifier.fillMaxWidth()) {
                             Text("📖 Quick read: all cards in order")
                         }
                         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { study(1) }, enabled = (counts?.bookmarked ?: 0) > 0) { Text("🔖 Bookmarked (${counts?.bookmarked ?: 0})") }
-                            OutlinedButton(onClick = { study(2) }, enabled = (counts?.favorites ?: 0) > 0) { Text("⭐ Favorites (${counts?.favorites ?: 0})") }
-                            OutlinedButton(onClick = { study(3) }, enabled = (counts?.weak ?: 0) > 0) { Text("⚠ Weak (${counts?.weak ?: 0})") }
-                            OutlinedButton(onClick = { study(4) }, enabled = (counts?.missed ?: 0) > 0) { Text("❌ Missed today (${counts?.missed ?: 0})") }
+                            OutlinedButton(onClick = { study(1, ResumeBehavior.Ask) }, enabled = (counts?.bookmarked ?: 0) > 0) { Text("🔖 Bookmarked (${counts?.bookmarked ?: 0})") }
+                            OutlinedButton(onClick = { study(2, ResumeBehavior.Ask) }, enabled = (counts?.favorites ?: 0) > 0) { Text("⭐ Favorites (${counts?.favorites ?: 0})") }
+                            OutlinedButton(onClick = { study(3, ResumeBehavior.Ask) }, enabled = (counts?.weak ?: 0) > 0) { Text("⚠ Weak (${counts?.weak ?: 0})") }
+                            OutlinedButton(onClick = { study(4, ResumeBehavior.Ask) }, enabled = (counts?.missed ?: 0) > 0) { Text("❌ Missed today (${counts?.missed ?: 0})") }
                         }
                     }
                 }
