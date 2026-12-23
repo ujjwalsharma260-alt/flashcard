@@ -1,0 +1,339 @@
+package com.flashcards.app.study
+
+import com.flashcards.app.study.fake.FakeCardDao
+import com.flashcards.app.study.fake.FakeClock
+import com.flashcards.app.study.fake.FakeResumeDao
+import com.flashcards.app.study.fake.FakeScheduler
+import com.flashcards.app.study.fake.StubStudySetBuilder
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Unit tests for [StudyControllerImpl] using fake adapters.
+ *
+ * No Room, no Android — everything runs on the JVM. The fakes stand in
+ * for the real DAOs and scheduler so we can verify the controller's
+ * logic (position tracking, resume save/load, scheduler calls) in
+ * isolation.
+ */
+class StudyControllerTest {
+
+    /** Build a card with sensible defaults; override any field you need. */
+    private fun card(
+        id: Long,
+        deckId: Long = 1,
+        state: Int = 0,
+        dueAt: Long = 0,
+        streak: Int = 0,
+        misses: Int = 0,
+        reps: Int = 0,
+        lastReview: Long = 0,
+        bookmarked: Boolean = false,
+        fav: Int = 0
+    ): Card = Card(
+        id = id,
+        deckId = deckId,
+        front = "Front $id",
+        back = "Back $id",
+        bookmarked = bookmarked,
+        dueAt = dueAt,
+        state = state,
+        streak = streak,
+        misses = misses,
+        reps = reps,
+        lastReview = lastReview,
+        fav = fav
+    )
+
+    /** Build a controller with 3 cards (ids 1, 2, 3) and default fakes. */
+    private fun controllerWith3Cards(
+        cardDao: FakeCardDao = FakeCardDao().apply {
+            saveCard(card(1))
+            saveCard(card(2))
+            saveCard(card(3))
+        },
+        scheduler: FakeScheduler = FakeScheduler(),
+        clock: FakeClock = FakeClock(),
+        resumeDao: FakeResumeDao? = null,
+        fixedIds: List<Long> = listOf(1L, 2L, 3L)
+    ): StudyControllerImpl {
+        val builder = StubStudySetBuilder(fixedIds)
+        return StudyControllerImpl(cardDao, resumeDao, builder, scheduler, clock, null, null)
+    }
+
+    // ── start() ──────────────────────────────────────────────────────
+
+    @Test
+    fun startLoadsCardsAndReturnsHandle() = runTest {
+        val controller = controllerWith3Cards()
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        val state = handle.state.first()
+        assertEquals(3, state.total)
+        assertEquals(1L, state.card?.id)
+        assertEquals(0, state.position)
+        assertFalse(state.isComplete)
+        assertFalse(state.canGoBack)
+    }
+
+    @Test
+    fun startEmptySetMarksComplete() = runTest {
+        val controller = controllerWith3Cards(fixedIds = emptyList())
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        val state = handle.state.first()
+        assertEquals(0, state.total)
+        assertNull(state.card)
+        assertTrue(state.isComplete)
+    }
+
+    // ── rate() ───────────────────────────────────────────────────────
+
+    @Test
+    fun rateAdvancesToNextCardAndPersists() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1))
+            saveCard(card(2))
+        }
+        val clock = FakeClock().apply { setTime(1_700_000_000_000L) }
+        val scheduler = FakeScheduler().apply {
+            setResponse(1, Rating.Good, ScheduledCard(cardId = 1, dueAt = 1000, interval = 3, ease = 2.5f))
+        }
+        val builder = StubStudySetBuilder(listOf(1L, 2L))
+        val controller = StudyControllerImpl(cardDao, null, builder, scheduler, clock, null, null)
+
+        val handle = controller.start(StudyConfig(deckId = 1))
+        handle.rate(Rating.Good)
+
+        val state = handle.state.first()
+        assertEquals(1, state.position)
+        assertEquals(2L, state.card?.id)
+        assertFalse(state.isComplete)
+
+        // Card 1 was saved with updated due/interval/ease/reps/lastReview.
+        val saved = assertNotNull(cardDao.getCard(1))
+        assertEquals(1000L, saved.dueAt)
+        assertEquals(3.0, saved.interval)
+        assertEquals(2.5, saved.ease)
+        assertEquals(1, saved.reps)
+        assertEquals(1_700_000_000_000L, saved.lastReview)
+    }
+
+    @Test
+    fun rateLastCardMarksComplete() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1))
+        }
+        val scheduler = FakeScheduler()
+        val controller = controllerWith3Cards(cardDao = cardDao, scheduler = scheduler, fixedIds = listOf(1L))
+
+        val handle = controller.start(StudyConfig(deckId = 1))
+        handle.rate(Rating.Good)
+
+        val state = handle.state.first()
+        assertEquals(1, state.total)
+        assertTrue(state.isComplete)
+        assertNull(state.card)
+    }
+
+    @Test
+    fun rateCallsSchedulerWithCorrectCardAndRating() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1, state = 2, interval = 10.0, ease = 2.5))
+            saveCard(card(2))
+        }
+        val scheduler = FakeScheduler().apply {
+            setResponse(1, Rating.Again, ScheduledCard(cardId = 1, dueAt = 5000, interval = 1, ease = 1.3f))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, scheduler = scheduler, fixedIds = listOf(1L, 2L))
+
+        val handle = controller.start(StudyConfig(deckId = 1))
+        handle.rate(Rating.Again)
+
+        val saved = assertNotNull(cardDao.getCard(1))
+        assertEquals(5000L, saved.dueAt)
+        assertEquals(1.0, saved.interval)
+        assertEquals(1.3, saved.ease)
+    }
+
+    @Test
+    fun rateSkipsAlreadyAnsweredCards() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1))
+            saveCard(card(2))
+            saveCard(card(3))
+        }
+        val scheduler = FakeScheduler()
+        val controller = controllerWith3Cards(cardDao = cardDao, scheduler = scheduler, fixedIds = listOf(1L, 2L, 3L))
+
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        // Rate card 1 → position advances to card 2.
+        handle.rate(Rating.Good)
+        assertEquals(2L, handle.state.first().card?.id)
+
+        // Rate card 2 → position advances to card 3 (skips nothing new).
+        handle.rate(Rating.Good)
+        assertEquals(3L, handle.state.first().card?.id)
+        assertTrue(handle.state.first().isComplete)
+    }
+
+    // ── flip() ───────────────────────────────────────────────────────
+
+    @Test
+    fun flipTogglesFlippedState() = runTest {
+        val controller = controllerWith3Cards()
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        assertFalse(handle.state.first().isFlipped)
+        handle.flip(1)
+        assertTrue(handle.state.first().isFlipped)
+        handle.flip(1)
+        assertFalse(handle.state.first().isFlipped)
+    }
+
+    // ── next() / previous() ──────────────────────────────────────────
+
+    @Test
+    fun nextAdvancesToNextCard() = runTest {
+        val controller = controllerWith3Cards()
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.next()
+        assertEquals(1, handle.state.first().position)
+        assertEquals(2L, handle.state.first().card?.id)
+        assertTrue(handle.state.first().canGoBack)
+    }
+
+    @Test
+    fun previousGoesBackOnePosition() = runTest {
+        val controller = controllerWith3Cards()
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.next() // position 1
+        handle.next() // position 2
+        handle.previous() // back to position 1
+        assertEquals(1, handle.state.first().position)
+        assertEquals(2L, handle.state.first().card?.id)
+    }
+
+    @Test
+    fun previousAtStartStaysAtZero() = runTest {
+        val controller = controllerWith3Cards()
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.previous()
+        assertEquals(0, handle.state.first().position)
+        assertFalse(handle.state.first().canGoBack)
+    }
+
+    // ── finish() / pause() → resume ──────────────────────────────────
+
+    @Test
+    fun finishSavesResumeState() = runTest {
+        val resumeDao = FakeResumeDao()
+        val controller = controllerWith3Cards(resumeDao = resumeDao)
+        val handle = controller.start(StudyConfig(deckId = 1, mode = StudyMode.DueAndNew))
+
+        handle.next() // position 1
+        handle.rate(Rating.Good) // position 2, card 1 answered
+
+        handle.finish()
+
+        val saved = assertNotNull(resumeDao.load(1, StudyMode.DueAndNew))
+        assertEquals(2, saved.cardIndex)
+        assertTrue(saved.seenCardIds.contains(1L))
+    }
+
+    @Test
+    fun pauseSavesResumeState() = runTest {
+        val resumeDao = FakeResumeDao()
+        val controller = controllerWith3Cards(resumeDao = resumeDao)
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.next()
+        handle.pause()
+
+        val saved = assertNotNull(resumeDao.load(1, StudyMode.DueAndNew))
+        assertEquals(1, saved.cardIndex)
+    }
+
+    @Test
+    fun resumeBehaviorContinueLoadsSavedPosition() = runTest {
+        val resumeDao = FakeResumeDao().apply {
+            save(
+                ResumeState(
+                    deckId = 1,
+                    mode = StudyMode.DueAndNew,
+                    cardIndex = 2,
+                    seenCardIds = listOf(1L, 2L),
+                    savedAt = 999
+                )
+            )
+        }
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1))
+            saveCard(card(2))
+            saveCard(card(3))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, resumeDao = resumeDao)
+
+        val handle = controller.start(
+            StudyConfig(deckId = 1, resumeBehavior = ResumeBehavior.Continue)
+        )
+
+        val state = handle.state.first()
+        assertEquals(2, state.position)
+        assertEquals(3L, state.card?.id)
+    }
+
+    // ── clearResume() ────────────────────────────────────────────────
+
+    @Test
+    fun clearResumeRemovesSavedState() = runTest {
+        val resumeDao = FakeResumeDao().apply {
+            save(
+                ResumeState(
+                    deckId = 1,
+                    mode = StudyMode.DueAndNew,
+                    cardIndex = 5,
+                    seenCardIds = listOf(1L, 2L, 3L),
+                    savedAt = 123
+                )
+            )
+        }
+        val controller = controllerWith3Cards(resumeDao = resumeDao)
+
+        controller.clearResume(1, StudyMode.DueAndNew)
+        assertNull(resumeDao.load(1, StudyMode.DueAndNew))
+    }
+
+    // ── preview() ────────────────────────────────────────────────────
+
+    @Test
+    fun previewReturnsSnapshotCounts() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1, state = 0, dueAt = 0, bookmarked = true))
+            saveCard(card(2, state = 2, dueAt = 1, misses = 1))
+            saveCard(card(3, state = 0, dueAt = 0, fav = 1))
+        }
+        val clock = FakeClock().apply { setTime(1_700_000_000_000L) }
+        val controller = StudyControllerImpl(
+            cardDao, null, StubStudySetBuilder(listOf(1L, 2L, 3L)),
+            FakeScheduler(), clock, null, null
+        )
+
+        val snapshot = controller.preview(StudyConfig(deckId = 1))
+
+        assertEquals(3, snapshot.cardCount)
+        assertEquals(2, snapshot.newCount)        // cards 1 and 3 are state 0
+        assertEquals(1, snapshot.bookmarkedCount) // card 1
+        assertEquals(1, snapshot.favoritesCount)  // card 3
+    }
+}

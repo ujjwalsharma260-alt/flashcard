@@ -47,6 +47,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import com.flashcards.app.study.StudyScreen
 
 sealed class Screen {
     object Home : Screen()
@@ -147,7 +148,11 @@ fun AppRoot(db: Db, dark: Boolean, theme: Int, onTheme: (Int) -> Unit) {
                 { t -> stack.add(Screen.Import(cur.id, t)) }
             )
             is Screen.Edit -> EditorScreen(db, cur.deckId, cur.cardId, cur.ink, dark) { pop() }
-            is Screen.Review -> ReviewScreen(db, cur.deckId, cur.mode, { pop(); stack.add(Screen.DeckS(cur.deckId)) }) { pop() }
+            is Screen.Review -> StudyScreen(
+                db, cur.deckId, cur.mode,
+                { pop(); stack.add(Screen.DeckS(cur.deckId)) },
+                { pop() }
+            )
             is Screen.Import -> ImportScreen(db, cur.deckId, cur.text) { pop() }
             is Screen.Settings -> SettingsScreen { pop() }
             is Screen.Help -> HelpScreen { pop() }
