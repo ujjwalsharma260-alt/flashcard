@@ -21,9 +21,11 @@ jobs:
           java-version: '21'
 
       - name: Set up Gradle
-        uses: actions/setup-gradle@v4
-        with:
-          gradle-version: '8.10.2'
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Set up Android SDK
+        run: |
+          echo "ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}" >> $GITHUB_ENV
 
       - name: Run unit tests
         run: gradle test
