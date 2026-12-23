@@ -2,7 +2,7 @@ package com.flashcards.app.study
 
 import com.flashcards.app.study.fake.FakeCardDao
 import com.flashcards.app.study.fake.FakeClock
-import kotlinx.coroutines.runTest
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

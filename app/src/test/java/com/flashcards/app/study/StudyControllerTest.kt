@@ -6,7 +6,7 @@ import com.flashcards.app.study.fake.FakeResumeDao
 import com.flashcards.app.study.fake.FakeScheduler
 import com.flashcards.app.study.fake.StubStudySetBuilder
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runTest
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

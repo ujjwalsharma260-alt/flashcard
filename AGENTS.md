@@ -56,3 +56,13 @@ the right files quickly. It does not contain coding standards or rules.
 
 - `app/build.gradle.kts` — Gradle build config (KSP, Room, Compose, test deps)
 - `build.gradle.kts` — root Gradle plugins (Android Gradle Plugin 8.5.2, Kotlin 1.9.24)
+- `gradle.properties` — memory capped for an 8 GB laptop (daemon off, 1 GB heap)
+
+## CI (hidden `.github` folder — search it with hidden files enabled)
+
+- `.github/workflows/build.yml` — the CI: runs `gradle test`, builds debug APK, uploads APK
+- Local machine has JDK 21 + Gradle 8.10.2 but **no Android SDK**, so
+  local `gradle test` fails (`SDK location not found`). CI is the test runner;
+  do not install Android SDK / Android Studio on this low-end laptop.
+- `.git/hooks/pre-commit` runs `gradle test` when a Kotlin file is staged,
+  but silently skips when the Android SDK is absent.
