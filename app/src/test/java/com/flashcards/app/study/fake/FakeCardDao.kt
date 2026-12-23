@@ -36,7 +36,7 @@ class FakeCardDao : CardDao {
 
     override suspend fun getDueCardIds(deckId: Long, now: Long): List<Long> {
         return cards.values
-            .filter { it.deckId == deckId && it.dueAt <= now }
+            .filter { it.deckId == deckId && it.state != 0 && it.dueAt <= now }
             .sortedBy { it.dueAt }
             .map { it.id }
     }

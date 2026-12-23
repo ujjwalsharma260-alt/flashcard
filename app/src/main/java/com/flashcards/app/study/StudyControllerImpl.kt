@@ -132,6 +132,13 @@ class StudyControllerImpl(
             refreshState()
         }
 
+        override suspend fun toggleBookmark(cardId: Long) {
+            val current = cards.find { it.id == cardId } ?: return
+            val updated = current.copy(bookmarked = !current.bookmarked)
+            cardDao.saveCard(updated)
+            refreshState()
+        }
+
         override suspend fun flip(cardId: Long) {
             isFlipped = !isFlipped
             refreshState()

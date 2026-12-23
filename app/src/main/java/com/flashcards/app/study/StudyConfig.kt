@@ -12,7 +12,7 @@ data class StudyConfig(
     val ratingStyle: RatingStyle = RatingStyle.Swipe,
     val flipStyle: FlipStyle = FlipStyle.None,
     val cardTheme: CardTheme = CardTheme.Black,
-    val resumeBehavior: ResumeBehavior = ResumeBehavior.Ask,
+    val resumeBehavior: ResumeBehavior = ResumeBehavior.Continue,
     val limit: Int = 0,
     val bookmarkedOnly: Boolean = false,
     val includeWeak: Boolean = false,

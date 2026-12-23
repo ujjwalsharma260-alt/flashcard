@@ -293,6 +293,95 @@ class StudyControllerTest {
         assertEquals(3L, state.card?.id)
     }
 
+    // ── bookmark ─────────────────────────────────────────────────────
+
+    @Test
+    fun toggleBookmarkSavesBookmarkedState() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1, bookmarked = false))
+            saveCard(card(2))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, fixedIds = listOf(1L, 2L))
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.toggleBookmark(1L)
+
+        val saved = assertNotNull(cardDao.getCard(1))
+        assertTrue(saved.bookmarked)
+    }
+
+    @Test
+    fun toggleBookmarkRemovesBookmarkedState() = runTest {
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1, bookmarked = true))
+            saveCard(card(2))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, fixedIds = listOf(1L, 2L))
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.toggleBookmark(1L)
+
+        val saved = assertNotNull(cardDao.getCard(1))
+        assertFalse(saved.bookmarked)
+    }
+
+    @Test
+    fun resumeBehaviorAskDoesNotRestorePosition() = runTest {
+        val resumeDao = FakeResumeDao().apply {
+            save(
+                ResumeState(
+                    deckId = 1,
+                    mode = StudyMode.DueAndNew,
+                    cardIndex = 2,
+                    seenCardIds = listOf(1L, 2L),
+                    savedAt = 999
+                )
+            )
+        }
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1))
+            saveCard(card(2))
+            saveCard(card(3))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, resumeDao = resumeDao)
+
+        // Default resumeBehavior is Ask — saved state must be ignored.
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        val state = handle.state.first()
+        assertEquals(0, state.position)
+        assertEquals(1L, state.card?.id)
+    }
+
+    @Test
+    fun resumeBehaviorFreshStartsAtZero() = runTest {
+        val resumeDao = FakeResumeDao().apply {
+            save(
+                ResumeState(
+                    deckId = 1,
+                    mode = StudyMode.DueAndNew,
+                    cardIndex = 2,
+                    seenCardIds = listOf(1L, 2L),
+                    savedAt = 999
+                )
+            )
+        }
+        val cardDao = FakeCardDao().apply {
+            saveCard(card(1))
+            saveCard(card(2))
+            saveCard(card(3))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, resumeDao = resumeDao)
+
+        val handle = controller.start(
+            StudyConfig(deckId = 1, resumeBehavior = ResumeBehavior.Fresh)
+        )
+
+        val state = handle.state.first()
+        assertEquals(0, state.position)
+        assertEquals(1L, state.card?.id)
+    }
+
     // ── clearResume() ────────────────────────────────────────────────
 
     @Test

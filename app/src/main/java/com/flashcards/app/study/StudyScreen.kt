@@ -412,8 +412,7 @@ fun StudyScreen(
 
     fun toggleBookmark() {
         val c = card ?: return
-        // Visual toggle persisted via controller when it exposes bookmark support.
-        // For now, flip locally and show feedback.
+        scope.launch { handle?.toggleBookmark(c.id) }
         toast(ctx, if (c.bookmarked) "Bookmark removed" else "Bookmarked")
     }
 

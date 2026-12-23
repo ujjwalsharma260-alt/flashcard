@@ -13,6 +13,9 @@ interface SessionHandle {
     /** Emits the current screen state for the session. */
     val state: Flow<SessionState>
 
+    /** Toggle bookmark on a card and persist the change. */
+    suspend fun toggleBookmark(cardId: Long)
+
     /** Record a rating for the current card and advance. */
     suspend fun rate(rating: Rating)
 
