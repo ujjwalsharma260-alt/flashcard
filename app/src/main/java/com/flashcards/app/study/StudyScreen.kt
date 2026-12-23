@@ -291,42 +291,43 @@ fun StudyScreen(
     fun rateAndFly(dir: Int, rating: Rating, icon: Int) {
         scope.launch {
             if (cardId == null) return@launch
-            val dur = if (anim) 300 else 0
+            val dur = 150 // faster fly-off
             val tx = if (dir == 2) -screenW else 0f
             val ty = when (dir) {
                 0 -> -screenH
                 1 -> screenH
                 else -> 0f
             }
+            // Show feedback icon instantly, start fly-off at the same time
+            iconType = icon
+            iconTrigger += 1
             coroutineScope {
                 launch { offX.animateTo(tx, tween(dur, easing = swipeEase)) }
                 launch { offY.animateTo(ty, tween(dur, easing = swipeEase)) }
                 launch { fade.animateTo(0f, tween(dur)) }
             }
-            // Wait for fly-off animation to complete before advancing
-            delay((if (anim) dur + 20 else 20).toLong())
-            iconType = icon
-            iconTrigger += 1
-            // Show feedback icon on current card, then advance
-            delay(if (anim) 400 else 0)
+            // Wait just long enough for the fly-off to look complete, then advance
+            delay(dur.toLong() + 50)
             handle?.rate(rating)
             offX.snapTo(0f)
             offY.snapTo(0f)
-            fade.animateTo(1f, tween(if (anim) 170 else 0))
+            fade.animateTo(1f, tween(100))
             iconType = 0
         }
     }
 
     fun navAnim(forward: Boolean) {
         scope.launch {
+            // Snap card back to center first so the user sees it return
+            offX.snapTo(0f)
+            offY.snapTo(0f)
+            fade.animateTo(1f, tween(100))
+            // Then load the next/previous card
             if (forward) {
                 scope.launch { handle?.next() }
             } else {
                 scope.launch { handle?.previous() }
             }
-            offX.snapTo(0f)
-            offY.snapTo(0f)
-            fade.animateTo(1f, tween(if (anim) 200 else 0))
         }
     }
 
