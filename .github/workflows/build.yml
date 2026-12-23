@@ -24,9 +24,10 @@ jobs:
         if: failure()
         run: |
           if [ -f test-output.log ]; then
-            tail -n 120 test-output.log | while IFS= read -r line; do
-              echo "::error title=test-output::$line"
-            done
+            grep -nE "^e: |^w: |ksp|KSP|What went wrong|Execution failed|Caused by|FAILED|AssertionError|expected|FAILURE:|error:|Exception|Unresolved" test-output.log \
+              | tail -n 60 | while IFS= read -r line; do
+                  echo "::error title=test-output::$line"
+                done
           fi
           for f in build-debug.log build-release.log; do
             [ -f "$f" ] || continue
