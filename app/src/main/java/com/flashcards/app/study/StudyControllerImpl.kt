@@ -215,7 +215,7 @@ class StudyControllerImpl(
     ) : SessionHandle {
 
         private val ratings = mutableMapOf<Long, Rating>()
-        private var isFlipped = false
+        private var faceIndex = 0
         private val firstAttempted = initialFirstAttempted.toMutableSet()
         private val wrongInSet = initialWrongInSet.toMutableSet()
 
@@ -249,7 +249,7 @@ class StudyControllerImpl(
 
             // Advance to the next unanswered card.
             position = nextUnanswered(position + 1)
-            isFlipped = false
+            faceIndex = 0
             refreshState()
         }
 
@@ -336,7 +336,7 @@ class StudyControllerImpl(
             }
 
             position = nextUnanswered(position + 1)
-            isFlipped = false
+            faceIndex = 0
             persistProgressState()
             refreshState()
         }
@@ -353,27 +353,28 @@ class StudyControllerImpl(
         }
 
         override suspend fun flip(cardId: Long) {
-            isFlipped = !isFlipped
+            val current = cards.getOrNull(position) ?: return
+            faceIndex = nextFaceIndex(faceIndex, current.studyFaces().size)
             refreshState()
         }
 
         override suspend fun next() {
             position = nextUnanswered(position + 1)
-            isFlipped = false
+            faceIndex = 0
             if (setDriven) persistProgressState()
             refreshState()
         }
 
         override suspend fun previous() {
             position = max(0, position - 1)
-            isFlipped = false
+            faceIndex = 0
             if (setDriven) persistProgressState()
             refreshState()
         }
 
         override suspend fun skipTo(position: Int) {
             this.position = position.coerceIn(0, cards.size - 1)
-            isFlipped = false
+            faceIndex = 0
             if (setDriven) persistProgressState()
             refreshState()
         }
@@ -424,6 +425,9 @@ class StudyControllerImpl(
 
         private fun buildState(current: Card?): SessionState {
             val complete = position >= cards.size
+            val faces = current?.studyFaces() ?: emptyList()
+            val faceCount = faces.size
+            val fi = if (faceCount <= 1) 0 else faceIndex.coerceIn(0, faceCount - 1)
             val setNotice: String? = if (setDriven && complete) {
                 when {
                     totalDeckCards <= 0 -> null
@@ -439,7 +443,7 @@ class StudyControllerImpl(
             return SessionState(
                 card = current,
                 rating = current?.id?.let { ratings[it] },
-                isFlipped = isFlipped,
+                isFlipped = fi > 0,
                 progress = "$position of ${cards.size}",
                 isComplete = complete,
                 position = position,
@@ -450,7 +454,10 @@ class StudyControllerImpl(
                 notice = setNotice,
                 deckComplete = setDriven && complete && allIntroducedAfterSet &&
                     wrongPoolRemaining <= 0 && totalDeckCards > 0,
-                allIntroduced = setDriven && allIntroducedAfterSet
+                allIntroduced = setDriven && allIntroducedAfterSet,
+                faceIndex = fi,
+                faceCount = faceCount,
+                isLastFace = isLastFace(fi, faceCount)
             )
         }
 

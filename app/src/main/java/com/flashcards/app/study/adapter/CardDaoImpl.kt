@@ -3,6 +3,8 @@ package com.flashcards.app.study.adapter
 import com.flashcards.app.AppDao
 import com.flashcards.app.study.Card
 import com.flashcards.app.study.CardDao
+import com.flashcards.app.study.CardItemRow
+import com.flashcards.app.study.facesFromRows
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 
@@ -80,15 +82,17 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
 
     /** Convert Room Flashcard → domain Card. */
     private suspend fun toCard(fc: com.flashcards.app.Flashcard): Card {
-        val items = dao.items(fc.id)
-        val textTypes = listOf("TEXT", "LATEX")
-        val frontItems = items.filter { it.face == 0 && it.type in textTypes }
-        val backItems = items.filter { it.face == 1 && it.type in textTypes }
+        val rows = dao.items(fc.id).map {
+            CardItemRow(face = it.face, pos = it.pos, type = it.type, data = it.data)
+        }
+        val faces = facesFromRows(rows)
+        val frontText = rows.filter { it.face == 0 && it.type in listOf("TEXT", "LATEX") }
+        val backText = rows.filter { it.face == 1 && it.type in listOf("TEXT", "LATEX") }
         return Card(
             id = fc.id,
             deckId = fc.deckId,
-            front = frontItems.map { it.data }.joinToString("\n"),
-            back = backItems.map { it.data }.joinToString("\n"),
+            front = frontText.map { it.data }.joinToString("\n"),
+            back = backText.map { it.data }.joinToString("\n"),
             bookmarked = fc.bookmark == 1,
             dueAt = fc.due,
             interval = fc.interval,
@@ -104,7 +108,8 @@ class CardDaoImpl(private val dao: AppDao) : CardDao {
             suspended = fc.suspended,
             fav = fc.fav,
             wrongEligibleSet = fc.wrongEligibleSet,
-            reminderAt = fc.reminderAt
+            reminderAt = fc.reminderAt,
+            faces = faces
         )
     }
 

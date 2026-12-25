@@ -174,11 +174,16 @@ fun AudioItem(name: String, onChange: (String) -> Unit, onRemove: () -> Unit) {
     }
 }
 
-/** Play button used on the study screen. */
+/** Play button used on the study screen. Missing files show a short visible note instead. */
 @Composable
 fun AudioPlayButton(name: String) {
     val ctx = LocalContext.current
-    var playing by remember { mutableStateOf(false) }
+    val exists = remember(name) { audioFile(ctx, name).exists() }
+    if (!exists) {
+        Text(com.flashcards.app.study.missingMediaLabel("AUDIO") ?: "Recording missing")
+        return
+    }
+    var playing by remember(name) { mutableStateOf(false) }
     DisposableEffect(name) { onDispose { Player.stop() } }
     OutlinedButton(onClick = {
         if (playing) { Player.stop(); playing = false }

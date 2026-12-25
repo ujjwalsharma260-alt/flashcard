@@ -12,6 +12,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,16 +51,31 @@ import com.flashcards.app.FaceView
 import com.flashcards.app.InkView
 import com.flashcards.app.ImageThumb
 import com.flashcards.app.AudioPlayButton
+import com.flashcards.app.Player
 import com.flashcards.app.ReminderScheduler
 import com.flashcards.app.ZoomDialog
+import com.flashcards.app.audioFile
 import com.flashcards.app.pickReminderDateTime
 import com.flashcards.app.toast
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 private val swipeEase = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)
 private val flipInEase = CubicBezierEasing(0.34f, 1.2f, 0.64f, 1f)
 private val grayText = Color(0xFF8A8A92)
 private val tickGreen = Color(0xFF4CAF50)
 private val crossRed = Color(0xFFEF5350)
+
+/** Plays a recording and suspends until it finishes; stops the player if cancelled. */
+private suspend fun playRecording(ctx: Context, name: String) {
+    if (!audioFile(ctx, name).exists()) return
+    suspendCancellableCoroutine<Unit> { cont ->
+        Player.play(ctx, name) {
+            if (cont.isActive) cont.resume(Unit)
+        }
+        cont.invokeOnCancellation { Player.stop() }
+    }
+}
 
 /**
  * New study screen using [StudyController].
@@ -129,17 +145,13 @@ fun StudyScreen(
         handle = h
     }
 
-    var face by remember { mutableStateOf(0) }
     val rot = remember { Animatable(0f) }
     val fade = remember { Animatable(1f) }
-    LaunchedEffect(state.isFlipped) {
-        val isFlipped = state.isFlipped
-        face = if (isFlipped) 1 else 0
+    LaunchedEffect(state.card?.id, state.faceIndex) {
         when (studyConfig.flipStyle) {
             FlipStyle.Flip3D -> {
-                coroutineScope {
-                    launch { rot.animateTo(if (isFlipped) 180f else 0f, tween(if (anim) 250 else 0)) }
-                }
+                val target = if (state.faceIndex % 2 == 1) 180f else 0f
+                rot.animateTo(target, tween(if (anim) 250 else 0))
             }
             FlipStyle.Fade -> {
                 coroutineScope {
@@ -151,6 +163,8 @@ fun StudyScreen(
             else -> { }
         }
     }
+    DisposableEffect(Unit) { onDispose { Player.stop() } }
+    DisposableEffect(state.card?.id, state.faceIndex) { onDispose { Player.stop() } }
     var setNo by remember { mutableStateOf(1) }
     var showSettings by remember { mutableStateOf(false) }
     var showCardMenu by remember { mutableStateOf(false) }
@@ -176,7 +190,7 @@ fun StudyScreen(
     var browseRemaining by remember { mutableStateOf(0) }
 
     var scrollMode by remember { mutableStateOf(false) }
-    LaunchedEffect(key1 = state.position, key2 = face) { scrollMode = false }
+    LaunchedEffect(state.position, state.faceIndex) { scrollMode = false }
     BackHandler(enabled = scrollMode) { scrollMode = false }
 
     val offX = remember { Animatable(0f) }
@@ -240,27 +254,30 @@ fun StudyScreen(
             remaining -= 1
             speedRemaining = remaining
         }
-        val cd = card
-        if (cd != null && face < 0) { } // placeholder; handled below
     }
 
-    LaunchedEffect(browseActive) {
+    LaunchedEffect(browseActive, state.card?.id, state.faceIndex, browseDelay, state.isComplete) {
+        if (!browseActive || state.isComplete) return@LaunchedEffect
+        val cd = state.card ?: return@LaunchedEffect
+        browseRemaining = browseDelay
+        var remaining = browseDelay
+        while (remaining > 0 && browseActive) {
+            delay(1000L)
+            remaining -= 1
+            browseRemaining = remaining
+        }
+        if (browseActive && remaining <= 0) {
+            val step = browseStep(state.faceIndex, cd.studyFaces().size)
+            if (step.nextCard) scope.launch { handle?.next() }
+            else scope.launch { handle?.flip(cd.id) }
+        }
+    }
+
+    LaunchedEffect(browseActive, state.card?.id, state.faceIndex) {
         if (!browseActive) return@LaunchedEffect
-        scope.launch {
-            while (browseActive && !state.isComplete) {
-                delay(browseDelay * 1000L)
-                if (browseActive && !state.isComplete) {
-                    scope.launch { handle?.next() }
-                    // Flip to show answer briefly, then flip back
-                    if (state.card != null) {
-                        scope.launch { handle?.flip(state.card?.id ?: 0L) }
-                        delay(browseDelay * 1000L / 2)
-                        if (browseActive && !state.isComplete) {
-                            scope.launch { handle?.flip(state.card?.id ?: 0L) }
-                        }
-                    }
-                }
-            }
+        val face = state.card?.studyFaces()?.getOrNull(state.faceIndex) ?: return@LaunchedEffect
+        for (item in face.audioItems()) {
+            playRecording(ctx, item.data)
         }
     }
 
@@ -299,11 +316,8 @@ fun StudyScreen(
     }
 
     fun advanceFace() {
-        val c = card
-        if (c == null) return
-        // In the new controller, flipping faces is handled by tapping (isFlipped toggles).
-        // Advance to next card handled by rate/next.
-        scope.launch { handle?.next() }
+        val c = card ?: return
+        scope.launch { handle?.flip(c.id) }
     }
 
     fun rateAndFly(dir: Int, rating: Rating, icon: Int) {
@@ -360,9 +374,8 @@ fun StudyScreen(
 
     fun release(dx: Float, dy: Float) {
         val cd = card
-        val faceList = cd?.let { listOfNotNull(it.front, it.back).filter { it.isNotEmpty() } } ?: emptyList()
-        val fi = if (faceList.isEmpty()) 0 else face.coerceIn(0, faceList.lastIndex)
-        val isLast = faceList.isEmpty() || fi >= faceList.lastIndex
+        val faceCount = cd?.studyFaces()?.size ?: 0
+        val isLast = isLastFace(state.faceIndex, faceCount)
         val vertical = abs(dy) > abs(dx)
 
         if (speedActive || browseActive) {
@@ -402,6 +415,39 @@ fun StudyScreen(
             springBack()
         }
     }
+
+    fun withCardTouch(base: Modifier = Modifier): Modifier = base
+        .pointerInput(state.position, state.faceIndex) {
+            detectTapGestures(
+                onTap = { scope.launch { handle?.flip(card?.id ?: 0L) } },
+                onLongPress = { scrollMode = true }
+            )
+        }
+        .pointerInput(state.position, state.faceIndex) {
+            var dx = 0f
+            var dy = 0f
+            var locked = 0
+            detectDragGestures(
+                onDragStart = { dx = offX.value; dy = offY.value; locked = 0 },
+                onDrag = { change, amt ->
+                    if (locked == 0) {
+                        change.consume()
+                        if (abs(amt.x) > 2f || abs(amt.y) > 2f) {
+                            locked = if (abs(amt.x) > abs(amt.y)) 1 else 2
+                        }
+                    }
+                    if (locked == 1) {
+                        dx += amt.x
+                        scope.launch { offX.snapTo(dx) }
+                    } else if (locked == 2) {
+                        dy += amt.y
+                        scope.launch { offY.snapTo(dy) }
+                    }
+                },
+                onDragEnd = { release(dx, dy) },
+                onDragCancel = { springBack() }
+            )
+        }
 
     fun shuffleSet() {
         stopSpeedAndBrowse()
@@ -581,12 +627,14 @@ fun StudyScreen(
 
                 else -> {
                     val c = card
-                    val faceList = c?.let { listOfNotNull(it.front, it.back).filter { it.isNotEmpty() } } ?: emptyList()
-                    val fi = if (faceList.isEmpty()) 0 else face.coerceIn(0, faceList.lastIndex)
-                    val isLast = faceList.isEmpty() || fi >= faceList.lastIndex
-                    val currentFace = faceList.getOrElse(fi) { "" }
-                    val textItems = currentFace.split("\n").filter { it.isNotEmpty() }
-                    val hasText = textItems.isNotEmpty()
+                    val faces = c?.studyFaces() ?: emptyList()
+                    val faceCount = faces.size
+                    val fi = if (faceCount == 0) 0 else state.faceIndex.coerceIn(0, faceCount - 1)
+                    val isLast = isLastFace(fi, faceCount)
+                    val currentFace = faces.getOrNull(fi)
+                    val blocks = currentFace?.blocks() ?: emptyList()
+                    val inkDefault = if (faceDark) Color.White else Color(0xFF1A1A1A)
+                    val faceScroll = rememberScrollState()
                     val showBorder = com.flashcards.app.AppSettings.showBorder
                     val borderCol = if (cardTheme == CardTheme.GreenBoard || cardTheme == CardTheme.Black)
                         Color(0xFF2E2E34) else Color(0x33000000)
@@ -613,6 +661,7 @@ fun StudyScreen(
                             .background(cardBg)
                             .then(if (showBorder) Modifier.border(1.5.dp, borderCol, RoundedCornerShape(28.dp)) else Modifier)
                     ) {
+                        if (!scrollMode) Box(Modifier.matchParentSize().then(withCardTouch()))
                         // Lined paper background
                         if (cardTheme == CardTheme.Lined) {
                             Canvas(Modifier.matchParentSize()) {
@@ -625,30 +674,120 @@ fun StudyScreen(
                                 }
                             }
                         }
-                        Column(
-                            Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center
-                        ) {
-                            Box(
-                                Modifier.then(if (hasText) Modifier.weight(1f) else Modifier.height(1.dp))
-                                    .fillMaxWidth()
+                        if (blocks.size == 1) {
+                            val block = blocks[0]
+                            when (block.kind) {
+                                "TEXT" -> {
+                                    Box(Modifier.fillMaxSize()) {
+                                        FaceView(
+                                            block.items.map { it.type to it.data },
+                                            faceDark,
+                                            scrollable = scrollMode,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                        if (!scrollMode) Box(Modifier.matchParentSize().then(withCardTouch()))
+                                    }
+                                }
+                                "INK" -> {
+                                    val item = block.items[0]
+                                    Box(
+                                        Modifier.fillMaxSize().then(if (!scrollMode) withCardTouch() else Modifier),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        InkView(
+                                            item.data,
+                                            Modifier.fillMaxSize().padding(8.dp),
+                                            placeholder = false,
+                                            fit = true,
+                                            color = inkDefault
+                                        )
+                                    }
+                                }
+                                "IMAGE" -> {
+                                    val item = block.items[0]
+                                    ImageThumb(
+                                        item.data,
+                                        Modifier.fillMaxSize().padding(6.dp),
+                                        maxSide = 1400,
+                                        onClick = { zoom = item.data }
+                                    )
+                                }
+                                "AUDIO" -> {
+                                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                        AudioPlayButton(block.items[0].data)
+                                    }
+                                }
+                                else -> {
+                                    Text(
+                                        missingMediaLabel(block.kind) ?: block.items.firstOrNull()?.data.orEmpty(),
+                                        color = cardFg,
+                                        fontSize = 16.sp
+                                    )
+                                }
+                            }
+                        } else if (blocks.size > 1) {
+                            Box(Modifier.fillMaxSize()) {
+                            Column(
+                                Modifier.fillMaxSize()
+                                    .then(if (scrollMode) Modifier.verticalScroll(faceScroll) else Modifier)
+                                    .padding(8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                FaceView(
-                                    textItems.map { "TEXT" to it },
-                                    faceDark,
-                                    scrollable = scrollMode,
-                                    modifier = Modifier.fillMaxSize()
+                                blocks.forEach { block ->
+                                    when (block.kind) {
+                                        "TEXT" -> {
+                                            val lines = block.items.sumOf { item ->
+                                                item.data.split("\n").sumOf { seg -> max(1, (seg.length + 33) / 34) }
+                                            }
+                                            val h = (lines * 28 + 24).coerceIn(120, 1400).dp
+                                            Box(Modifier.fillMaxWidth().height(h)) {
+                                                FaceView(
+                                                    block.items.map { it.type to it.data },
+                                                    faceDark,
+                                                    scrollable = false,
+                                                    modifier = Modifier.fillMaxSize()
+                                                )
+                                                if (!scrollMode) Box(Modifier.matchParentSize().then(withCardTouch()))
+                                            }
+                                        }
+                                        "INK" -> {
+                                            val item = block.items[0]
+                                            Box(
+                                                Modifier.fillMaxWidth().height(220.dp)
+                                                    .then(if (!scrollMode) withCardTouch() else Modifier),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                InkView(item.data, Modifier.fillMaxSize(), fit = true, color = inkDefault)
+                                            }
+                                        }
+                                        "IMAGE" -> {
+                                            val item = block.items[0]
+                                            ImageThumb(
+                                                item.data,
+                                                Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 240.dp),
+                                                onClick = { zoom = item.data }
+                                            )
+                                        }
+                                        "AUDIO" -> AudioPlayButton(block.items[0].data)
+                                        else -> Text(
+                                            missingMediaLabel(block.kind) ?: "",
+                                            color = cardFg,
+                                            fontSize = 16.sp
+                                        )
+                                    }
+                                }
+                            }
+                            if (scrollMode) {
+                                Box(
+                                    Modifier.matchParentSize().pointerInput(faceScroll) {
+                                        detectDragGestures { change, amt ->
+                                            change.consume()
+                                            scope.launch { faceScroll.scrollBy(-amt.y) }
+                                        }
+                                    }
                                 )
                             }
-                            // Images / ink placeholder (media not yet wired through MediaDao)
-                            if (!hasText) {
-                                Box(
-                                    Modifier.then(Modifier.weight(1f)).fillMaxWidth(),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text("🖼  (image/ink faces not yet migrated)", color = grayText, fontSize = 16.sp)
-                                }
                             }
                         }
                         // Swipe tint
@@ -669,46 +808,17 @@ fun StudyScreen(
                                     .clickable { scrollMode = false }
                                     .padding(horizontal = 14.dp, vertical = 8.dp)
                             ) { Text("Done", color = cardFg, fontSize = 14.sp) }
-                        } else {
-                            Box(
-                                Modifier.matchParentSize()
-                                    .pointerInput(position, face) {
-                                        detectTapGestures(
-                                            onTap = {
-                                                // Toggle flip state
-                                                scope.launch { handle?.flip(c?.id ?: 0L) }
-                                            },
-                                            onLongPress = {
-                                                if (hasText) scrollMode = true
-                                            }
-                                        )
-                                    }
-                                    .pointerInput(position, face) {
-                                        var dx = 0f
-                                        var dy = 0f
-                                        var locked = 0
-                                        detectDragGestures(
-                                            onDragStart = { dx = offX.value; dy = offY.value; locked = 0 },
-                                            onDrag = { change, amt ->
-                                                if (locked == 0) {
-                                                    change.consume()
-                                                    if (abs(amt.x) > 2f || abs(amt.y) > 2f) {
-                                                        locked = if (abs(amt.x) > abs(amt.y)) 1 else 2
-                                                    }
-                                                }
-                                                if (locked == 1) {
-                                                    dx += amt.x
-                                                    scope.launch { offX.snapTo(dx) }
-                                                } else if (locked == 2) {
-                                                    dy += amt.y
-                                                    scope.launch { offY.snapTo(dy) }
-                                                }
-                                            },
-                                            onDragEnd = { release(dx, dy) },
-                                            onDragCancel = { springBack() }
-                                        )
-                                    }
-                            )
+                        }
+                    }
+
+                    if (!isLast && faceCount > 1) {
+                        Box(Modifier.fillMaxWidth().padding(top = 2.dp), contentAlignment = Alignment.Center) {
+                            OutlinedButton(
+                                onClick = { scope.launch { handle?.flip(c?.id ?: 0L) } },
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                            ) {
+                                Text("Show next face · Face ${fi + 1} of $faceCount", fontSize = 13.sp)
+                            }
                         }
                     }
 

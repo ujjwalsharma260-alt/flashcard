@@ -90,5 +90,7 @@ data class Card(
     /** Set number at which this wrong card becomes eligible again (0 = now). */
     val wrongEligibleSet: Int = 0,
     /** User-set reminder timestamp (0 = none). */
-    val reminderAt: Long = 0
+    val reminderAt: Long = 0,
+    /** Real faces loaded from the card's items (empty = fall back to front/back text). */
+    val faces: List<CardFace> = emptyList()
 )

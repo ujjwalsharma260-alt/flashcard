@@ -19,7 +19,7 @@ interface SessionHandle {
     /** Record a rating for the current card and advance. */
     suspend fun rate(rating: Rating)
 
-    /** Flip the current card over. */
+    /** Turn the current card to its next face; tapping on the last face stays there. */
     suspend fun flip(cardId: Long)
 
     /** Move to the next card. */
@@ -62,5 +62,11 @@ data class SessionState(
     /** True only once all cards introduced AND the wrong pool is empty. */
     val deckComplete: Boolean = false,
     /** True once every card in the deck has been introduced. */
-    val allIntroduced: Boolean = false
+    val allIntroduced: Boolean = false,
+    /** Zero-based index of the face currently shown (Face 1 = 0). */
+    val faceIndex: Int = 0,
+    /** Number of faces on the current card (0 if the card has no content). */
+    val faceCount: Int = 0,
+    /** True when showing the last face — the only face where the card is rated. */
+    val isLastFace: Boolean = true
 )
