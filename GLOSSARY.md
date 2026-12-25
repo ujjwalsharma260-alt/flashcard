@@ -55,3 +55,15 @@ One global built-in tune (same on every phone) chosen in the app's notification 
 
 ## Special study modes
 Bookmarked, Favorites, Weak, Missed Today and Quick Read — focused modes that keep their own purpose and are not part of the set/wrong-pool flow.
+
+## Face
+One side of a card. A card has 1–5 faces, shown in order during Study. A face can hold text, formulas, handwriting, pictures and recordings. Face 1 is shown first; the last face is the answer side where the card is rated.
+
+## Handwriting (ink)
+Writing drawn by hand with a pen, stylus or finger on a face. It is face content like text or a picture.
+
+## Show next face
+The control on a face before the last that turns the card to its next face without rating it. The last face is where the card is rated.
+
+## Browse mode
+An optional auto-advancing study mode: each face of a card is shown for a chosen number of seconds, any recording on that face plays automatically, and the next card starts after the last face.

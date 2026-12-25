@@ -202,18 +202,130 @@ class StudyControllerTest {
         assertFalse(state.isComplete)
     }
 
-    // ── flip() ───────────────────────────────────────────────────────
+    // ── flip() / faces ──────────────────────────────────────────────
 
     @Test
-    fun flipTogglesFlippedState() = runTest {
-        val controller = controllerWith3Cards()
+    fun flipAdvancesFaceThroughAllFacesAndStaysOnLast() = runTest {
+        val faceCard = card(1).copy(
+            faces = listOf(
+                CardFace(listOf(CardItem("TEXT", "Question"))),
+                CardFace(listOf(CardItem("INK", "inkdata"))),
+                CardFace(listOf(CardItem("IMAGE", "pic.jpg")))
+            )
+        )
+        val cardDao = FakeCardDao().apply { saveCard(faceCard) }
+        val controller = controllerWith3Cards(cardDao = cardDao, fixedIds = listOf(1L))
         val handle = controller.start(StudyConfig(deckId = 1))
 
-        assertFalse(handle.state.first().isFlipped)
+        val first = handle.state.first()
+        assertEquals(0, first.faceIndex)
+        assertEquals(3, first.faceCount)
+        assertFalse(first.isLastFace)
+        assertFalse(first.isFlipped)
+
         handle.flip(1L)
-        assertTrue(handle.state.first().isFlipped)
+        val second = handle.state.first()
+        assertEquals(1, second.faceIndex)
+        assertEquals(3, second.faceCount)
+        assertFalse(second.isLastFace)
+        assertTrue(second.isFlipped)
+
         handle.flip(1L)
-        assertFalse(handle.state.first().isFlipped)
+        val last = handle.state.first()
+        assertEquals(2, last.faceIndex)
+        assertTrue(last.isLastFace)
+        assertTrue(last.isFlipped)
+
+        // Tapping on the last face stays there.
+        handle.flip(1L)
+        val stillLast = handle.state.first()
+        assertEquals(2, stillLast.faceIndex)
+        assertEquals(3, stillLast.faceCount)
+        assertTrue(stillLast.isLastFace)
+    }
+
+    @Test
+    fun singleFaceCardStaysOnItsOnlyFace() = runTest {
+        val oneFace = card(1).copy(faces = listOf(CardFace(listOf(CardItem("INK", "inkdata")))))
+        val cardDao = FakeCardDao().apply { saveCard(oneFace) }
+        val controller = controllerWith3Cards(cardDao = cardDao, fixedIds = listOf(1L))
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.flip(1L)
+
+        val state = handle.state.first()
+        assertEquals(0, state.faceIndex)
+        assertEquals(1, state.faceCount)
+        assertTrue(state.isLastFace)
+        assertFalse(state.isFlipped)
+    }
+
+    @Test
+    fun changingCardResetsToFirstFace() = runTest {
+        val card1 = card(1).copy(
+            faces = listOf(
+                CardFace(listOf(CardItem("TEXT", "1A"))),
+                CardFace(listOf(CardItem("TEXT", "1B"))),
+                CardFace(listOf(CardItem("TEXT", "1C")))
+            )
+        )
+        val card2 = card(2).copy(
+            faces = listOf(
+                CardFace(listOf(CardItem("TEXT", "2A"))),
+                CardFace(listOf(CardItem("TEXT", "2B")))
+            )
+        )
+        val cardDao = FakeCardDao().apply {
+            saveCard(card1)
+            saveCard(card2)
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, fixedIds = listOf(1L, 2L))
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.flip(1L)
+        handle.flip(1L)
+        assertEquals(2, handle.state.first().faceIndex)
+
+        handle.next()
+        val nextState = handle.state.first()
+        assertEquals(2L, nextState.card?.id)
+        assertEquals(0, nextState.faceIndex)
+        assertEquals(2, nextState.faceCount)
+        assertFalse(nextState.isFlipped)
+
+        handle.flip(2L)
+        assertEquals(1, handle.state.first().faceIndex)
+        handle.previous()
+        assertEquals(0, handle.state.first().faceIndex)
+
+        handle.flip(1L)
+        handle.skipTo(1)
+        assertEquals(0, handle.state.first().faceIndex)
+    }
+
+    @Test
+    fun rateResetsNextCardToFirstFace() = runTest {
+        val card1 = card(1).copy(
+            faces = listOf(
+                CardFace(listOf(CardItem("TEXT", "1A"))),
+                CardFace(listOf(CardItem("TEXT", "1B")))
+            )
+        )
+        val cardDao = FakeCardDao().apply {
+            saveCard(card1)
+            saveCard(card(2))
+        }
+        val controller = controllerWith3Cards(cardDao = cardDao, fixedIds = listOf(1L, 2L))
+        val handle = controller.start(StudyConfig(deckId = 1))
+
+        handle.flip(1L)
+        assertEquals(1, handle.state.first().faceIndex)
+        handle.rate(Rating.Good)
+
+        val state = handle.state.first()
+        assertEquals(2L, state.card?.id)
+        assertEquals(0, state.faceIndex)
+        assertFalse(state.isFlipped)
     }
 
     // ── next() / previous() ──────────────────────────────────────────
