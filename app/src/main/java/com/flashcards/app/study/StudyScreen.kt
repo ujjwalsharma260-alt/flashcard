@@ -30,6 +30,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -416,14 +419,17 @@ fun StudyScreen(
         }
     }
 
-    fun withCardTouch(base: Modifier = Modifier): Modifier = base
-        .pointerInput(state.position, state.faceIndex) {
+    fun withCardTouch(
+        base: Modifier = Modifier,
+        onLongPress: (Offset) -> Unit = { scrollMode = true }
+    ): Modifier = base
+        .pointerInput(state.card?.id, state.position, state.faceIndex) {
             detectTapGestures(
                 onTap = { scope.launch { handle?.flip(card?.id ?: 0L) } },
-                onLongPress = { scrollMode = true }
+                onLongPress = { pos -> onLongPress(pos) }
             )
         }
-        .pointerInput(state.position, state.faceIndex) {
+        .pointerInput(state.card?.id, state.position, state.faceIndex) {
             var dx = 0f
             var dy = 0f
             var locked = 0
@@ -638,6 +644,37 @@ fun StudyScreen(
                     val showBorder = com.flashcards.app.AppSettings.showBorder
                     val borderCol = if (cardTheme == CardTheme.GreenBoard || cardTheme == CardTheme.Black)
                         Color(0xFF2E2E34) else Color(0x33000000)
+                    val cardCoords = remember { arrayOfNulls<LayoutCoordinates>(1) }
+                    val faceKey = "${state.card?.id}-${state.position}-${state.faceIndex}"
+                    val imageTargets = remember(faceKey) {
+                        mutableMapOf<Int, Pair<LayoutCoordinates, String>>()
+                    }
+
+                    fun onCardLongPress(pos: Offset) {
+                        val singleImage = blocks.singleOrNull()
+                            ?.takeIf { it.kind == "IMAGE" }
+                            ?.items?.firstOrNull()?.data
+                        if (singleImage != null) {
+                            zoom = singleImage
+                            return
+                        }
+                        val cc = cardCoords[0]
+                        if (cc != null && cc.isAttached) {
+                            val origin = cc.positionInRoot()
+                            for ((_, target) in imageTargets) {
+                                val coords = target.first
+                                if (!coords.isAttached) continue
+                                val rel = coords.positionInRoot() - origin
+                                if (pos.x >= rel.x && pos.x <= rel.x + coords.size.width &&
+                                    pos.y >= rel.y && pos.y <= rel.y + coords.size.height
+                                ) {
+                                    zoom = target.second
+                                    return
+                                }
+                            }
+                        }
+                        scrollMode = true
+                    }
 
                     Box(
                         Modifier
@@ -660,8 +697,15 @@ fun StudyScreen(
                             .clip(RoundedCornerShape(28.dp))
                             .background(cardBg)
                             .then(if (showBorder) Modifier.border(1.5.dp, borderCol, RoundedCornerShape(28.dp)) else Modifier)
+                            .onGloballyPositioned { cardCoords[0] = it }
                     ) {
-                        if (!scrollMode) Box(Modifier.matchParentSize().then(withCardTouch()))
+                        if (!scrollMode && zoom == null) {
+                            Box(
+                                Modifier.matchParentSize().then(
+                                    withCardTouch(onLongPress = { pos -> onCardLongPress(pos) })
+                                )
+                            )
+                        }
                         // Lined paper background
                         if (cardTheme == CardTheme.Lined) {
                             Canvas(Modifier.matchParentSize()) {
@@ -685,13 +729,13 @@ fun StudyScreen(
                                             scrollable = scrollMode,
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                        if (!scrollMode) Box(Modifier.matchParentSize().then(withCardTouch()))
+                                        if (!scrollMode && zoom == null) Box(Modifier.matchParentSize().then(withCardTouch()))
                                     }
                                 }
                                 "INK" -> {
                                     val item = block.items[0]
                                     Box(
-                                        Modifier.fillMaxSize().then(if (!scrollMode) withCardTouch() else Modifier),
+                                        Modifier.fillMaxSize().then(if (!scrollMode && zoom == null) withCardTouch() else Modifier),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         InkView(
@@ -708,8 +752,7 @@ fun StudyScreen(
                                     ImageThumb(
                                         item.data,
                                         Modifier.fillMaxSize().padding(6.dp),
-                                        maxSide = 1400,
-                                        onClick = { zoom = item.data }
+                                        maxSide = 1400
                                     )
                                 }
                                 "AUDIO" -> {
@@ -734,7 +777,7 @@ fun StudyScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                blocks.forEach { block ->
+                                blocks.forEachIndexed { blockIndex, block ->
                                     when (block.kind) {
                                         "TEXT" -> {
                                             val lines = block.items.sumOf { item ->
@@ -748,14 +791,14 @@ fun StudyScreen(
                                                     scrollable = false,
                                                     modifier = Modifier.fillMaxSize()
                                                 )
-                                                if (!scrollMode) Box(Modifier.matchParentSize().then(withCardTouch()))
+                                                if (!scrollMode && zoom == null) Box(Modifier.matchParentSize().then(withCardTouch()))
                                             }
                                         }
                                         "INK" -> {
                                             val item = block.items[0]
                                             Box(
                                                 Modifier.fillMaxWidth().height(220.dp)
-                                                    .then(if (!scrollMode) withCardTouch() else Modifier),
+                                                    .then(if (!scrollMode && zoom == null) withCardTouch() else Modifier),
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 InkView(item.data, Modifier.fillMaxSize(), fit = true, color = inkDefault)
@@ -765,8 +808,12 @@ fun StudyScreen(
                                             val item = block.items[0]
                                             ImageThumb(
                                                 item.data,
-                                                Modifier.fillMaxWidth().heightIn(min = 80.dp, max = 240.dp),
-                                                onClick = { zoom = item.data }
+                                                Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 80.dp, max = 240.dp)
+                                                    .onGloballyPositioned { coords ->
+                                                        imageTargets[blockIndex] = coords to item.data
+                                                    }
                                             )
                                         }
                                         "AUDIO" -> AudioPlayButton(block.items[0].data)
@@ -936,7 +983,8 @@ fun StudyScreen(
                     Spacer(Modifier.height(16.dp))
                     Text(
                         "Tap the card to turn it.\n\n⬆  Swipe UP: Good  ✓\n⬅  Swipe LEFT: Good  ✓\n⬇  Swipe DOWN: Again  ✗\n➡  Swipe RIGHT: go back\n\n" +
-                            "Long text? Hold your finger on the card, then scroll. Tap Done when finished.\n\n" +
+                            "Long text? Hold your finger on the text, then scroll. Tap Done when finished.\n" +
+                            "Picture? Long press the picture to zoom it. Tap and swipe on pictures work like the rest of the card.\n\n" +
                             "On a card with several faces, swipe up or left only turns it until you reach the last face.",
                         color = Color(0xFFD8D8DE), fontSize = 17.sp, textAlign = TextAlign.Center
                     )

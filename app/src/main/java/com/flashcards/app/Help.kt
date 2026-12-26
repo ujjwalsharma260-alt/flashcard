@@ -61,7 +61,8 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "To use a screenshot: take the screenshot, copy it (most phones have a Copy button after a screenshot), open the card editor and tap Paste image.\n" +
         "If the phone does not allow it, the app tells you and you can use + Image instead.\n\n" +
         "Big pictures are made smaller automatically so your phone does not fill up. Text in pictures stays readable.\n" +
-        "While studying, tap a picture to see it big. Use two fingers to zoom.",
+        "While studying, long press a picture to see it big. Use two fingers to zoom. Tap or swipe on a picture just like the rest of the card.\n" +
+        "Long press text to open scroll mode for long cards.",
 
     "6. Your own voice" to
         "Tap + Audio in the editor. Then tap Record and talk. Tap Stop when you finish.\n" +
