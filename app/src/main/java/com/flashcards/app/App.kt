@@ -58,6 +58,7 @@ sealed class Screen {
     object Settings : Screen()
     object Help : Screen()
     data class Import(val deckId: Long, val text: String) : Screen()
+    object PackageImport : Screen()
     object Kolb : Screen()
     data class KolbEdit(val id: Long, val followOf: Long = 0L) : Screen()
     data class Reminder(val deckId: Long, val cardIds: List<Long>) : Screen()
@@ -154,7 +155,8 @@ fun AppRoot(
                 { d, t -> stack.add(Screen.Import(d, t)) },
                 { stack.add(Screen.Settings) },
                 { stack.add(Screen.Help) },
-                { stack.add(Screen.Kolb) }
+                { stack.add(Screen.Kolb) },
+                { stack.add(Screen.PackageImport) }
             )
             is Screen.DeckS -> DeckScreen(
                 db, cur.id, cur.q, { pop() },
@@ -176,6 +178,7 @@ fun AppRoot(
                 reminderIds = cur.cardIds
             )
             is Screen.Import -> ImportScreen(db, cur.deckId, cur.text) { pop() }
+            is Screen.PackageImport -> PackageImportScreen(db) { pop() }
             is Screen.Settings -> SettingsScreen { pop() }
             is Screen.Help -> HelpScreen { pop() }
             is Screen.Kolb -> KolbListScreen(

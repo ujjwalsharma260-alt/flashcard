@@ -67,3 +67,9 @@ The control on a face before the last that turns the card to its next face witho
 
 ## Browse mode
 An optional auto-advancing study mode: each face of a card is shown for a chosen number of seconds, any recording on that face plays automatically, and the next card starts after the last face.
+
+## Card package (ZIP)
+A ZIP file holding `cards.csv` and a `media/` folder, used to bring cards with pictures and recordings into or out of the app. In a card package, `front` is Face 1 and `back` is Face 2. A card package carries card content only; it is not a **Backup**.
+
+## Backup
+A ZIP restore file holding the app's own backup data (decks, cards, progress and all media). It is used to restore or move the whole app data, not to share a card list.

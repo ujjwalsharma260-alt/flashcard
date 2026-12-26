@@ -104,7 +104,14 @@ object ImageStore {
             BitmapFactory.decodeFile(f.path, b)
             var s = 1
             while (maxOf(b.outWidth, b.outHeight) / (s * 2) >= maxSide) s *= 2
-            return BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s })
+            val bmp = BitmapFactory.decodeFile(f.path, BitmapFactory.Options().apply { inSampleSize = s }) ?: return null
+            val rot = try { ExifInterface(f.path).rotationDegrees } catch (e: Exception) { 0 }
+            if (rot == 0) return bmp
+            val m = Matrix()
+            m.postRotate(rot.toFloat())
+            val nb = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+            if (nb !== bmp) bmp.recycle()
+            return nb
         } catch (e: Throwable) {
             return null
         }

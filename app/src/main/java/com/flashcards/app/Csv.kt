@@ -194,7 +194,7 @@ object Csv {
     }
 
     /** Escape one CSV field (RFC 4180): quote if it contains comma, quote, CR or LF; "" = quote. */
-    private fun csvEsc(s: String): String =
+    fun csvEsc(s: String): String =
         if (s.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) "\"" + s.replace("\"", "\"\"") + "\"" else s
 
     /** Build RFC 4180 CSV text (comma separated). No header row, so it round-trips with the CSV import. */

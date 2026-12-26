@@ -198,7 +198,23 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "It is like reading the chapter once. Use it to revise quickly before a test.\n\n" +
         "Swipe UP or LEFT for the next card, swipe DOWN for the previous card, and tap the card to flip it. " +
         "If you use Buttons instead of swipes, Previous and Next appear at the bottom.\n\n" +
-        "Tip: bookmark the cards you do not know while reading (the flag), then study only those with the Bookmarked button."
+        "Tip: bookmark the cards you do not know while reading (the flag), then study only those with the Bookmarked button.",
+
+    "21. Card packages: import and export with pictures and sound" to
+        "A CARD PACKAGE is one .zip file that brings cards with pictures and recordings into the app, or takes them out. " +
+        "Inside the ZIP there is a file called cards.csv and a folder called media.\n\n" +
+        "cards.csv is a comma-separated table with a header row. The columns are: front, back, front_image, back_image, front_audio, back_audio. " +
+        "The image and audio columns hold only a file name, for example aspirin.png. That file must be inside the media folder.\n" +
+        "You can leave any field empty, but every card needs something on both sides: text, an image, or a recording. " +
+        "Pictures can be PNG, JPG, JPEG or WEBP. Sound can be MP3 or M4A. Text with commas or line breaks works when it is inside double quotes.\n\n" +
+        "TO IMPORT: on the first screen tap the three dots, then Import ZIP (cards + media), and choose the .zip file. " +
+        "Before anything is imported you see a preview: how many cards are ready, which rows will be skipped, and any missing files. " +
+        "Pick a deck or make a new one, then tap Import. Only the good cards are added; rows with a missing file or a path outside the media folder are skipped. " +
+        "The pictures and recordings are copied into the app, so the cards keep working after you delete the ZIP.\n\n" +
+        "TO EXPORT: in a deck menu choose Export deck as ZIP (CSV + media). You can also export all cards, selected cards or search results as a ZIP. " +
+        "A card package only has two sides (front and back) and room for one picture and one recording on each side. " +
+        "Extra faces, extra pictures or handwriting are left out of the package and the app tells you how many.\n\n" +
+        "A card package is not a Backup. Use Export backup (three dots on the first screen) to save everything, including progress and all faces."
 )
 
 private fun highlight(text: String, q: String, bg: Color, fg: Color): AnnotatedString {
