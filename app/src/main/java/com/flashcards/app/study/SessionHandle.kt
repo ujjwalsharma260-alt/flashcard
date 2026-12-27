@@ -38,6 +38,14 @@ interface SessionHandle {
     suspend fun pause()
 }
 
+/** Which phase of a set-driven session is currently shown. */
+enum class SessionPhase {
+    /** Normal first pass through the set's cards. */
+    Set,
+    /** Separate review round for cards missed during the set. */
+    Review
+}
+
 /**
  * Snapshot of the UI state for one study screen.
  */
@@ -55,6 +63,8 @@ data class SessionState(
     val canGoBack: Boolean = false,
     /** Current set number in set-driven study. */
     val setNumber: Int = 1,
+    /** Set first pass or the separate between-set review round. */
+    val phase: SessionPhase = SessionPhase.Set,
     /** Cards the user got wrong during this set (for the end-of-set reminder). */
     val wrongCardIds: List<Long> = emptyList(),
     /** End-of-set / deck message (e.g. all cards introduced or deck complete). */

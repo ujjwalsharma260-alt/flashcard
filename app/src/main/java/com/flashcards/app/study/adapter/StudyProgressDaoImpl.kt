@@ -34,7 +34,12 @@ class StudyProgressDaoImpl(private val context: Context) : StudyProgressDao {
                 setComplete = o.optBoolean("setComplete", false),
                 allIntroducedAfterSet = o.optBoolean("allIntroducedAfterSet", false),
                 totalDeckCards = o.optInt("totalDeckCards", 0),
-                wrongPoolRemaining = o.optInt("wrongPoolRemaining", 0)
+                wrongPoolRemaining = o.optInt("wrongPoolRemaining", 0),
+                inReview = o.optBoolean("inReview", false),
+                reviewCards = longs("reviewCards"),
+                reviewPosition = o.optInt("reviewPosition", 0),
+                reviewAnsweredIds = longs("reviewAnsweredIds"),
+                reviewMissedIds = longs("reviewMissedIds")
             )
         } catch (e: Exception) {
             DeckProgress(deckId)
@@ -55,6 +60,11 @@ class StudyProgressDaoImpl(private val context: Context) : StudyProgressDao {
             o.put("allIntroducedAfterSet", progress.allIntroducedAfterSet)
             o.put("totalDeckCards", progress.totalDeckCards)
             o.put("wrongPoolRemaining", progress.wrongPoolRemaining)
+            o.put("inReview", progress.inReview)
+            o.put("reviewCards", JSONArray(progress.reviewCards))
+            o.put("reviewPosition", progress.reviewPosition)
+            o.put("reviewAnsweredIds", JSONArray(progress.reviewAnsweredIds))
+            o.put("reviewMissedIds", JSONArray(progress.reviewMissedIds))
             prefs().edit().putString(key(progress.deckId), o.toString()).apply()
         } catch (e: Exception) { }
     }

@@ -23,7 +23,14 @@ class MainActivity : ComponentActivity() {
     private val reminderTarget = mutableStateOf<ReminderTarget?>(null)
 
     private val notifPermLauncher =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            if (granted) {
+                val db = Db.get(this)
+                CoroutineScope(Dispatchers.IO).launch {
+                    ReminderScheduler.syncDueNotifications(this@MainActivity, db)
+                }
+            }
+        }
 
     @Suppress("DEPRECATION")
     private fun requestHighRefreshRate() {
@@ -46,7 +53,8 @@ class MainActivity : ComponentActivity() {
         val deckId = intent.getLongExtra(ReminderScheduler.EXTRA_DECK_ID, 0L)
         val ids = intent.getLongArrayExtra(ReminderScheduler.EXTRA_CARD_IDS)?.toList().orEmpty()
         if (deckId > 0L && ids.isNotEmpty()) {
-            reminderTarget.value = ReminderTarget(deckId, ids)
+            val at = intent.getLongExtra(ReminderScheduler.EXTRA_AT, 0L)
+            reminderTarget.value = ReminderTarget(deckId, ids, at)
         }
     }
 
@@ -54,6 +62,16 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         handleIntent(intent)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        try {
+            val db = Db.get(this)
+            CoroutineScope(Dispatchers.IO).launch {
+                ReminderScheduler.syncDueNotifications(this@MainActivity, db)
+            }
+        } catch (e: Exception) { }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -67,7 +85,10 @@ class MainActivity : ComponentActivity() {
             try { notifPermLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (e: Exception) { }
         }
         val db = Db.get(this)
-        CoroutineScope(Dispatchers.IO).launch { ReminderScheduler.rescheduleAll(this@MainActivity, db) }
+        CoroutineScope(Dispatchers.IO).launch {
+            ReminderScheduler.rescheduleAll(this@MainActivity, db)
+            ReminderScheduler.syncDueNotifications(this@MainActivity, db)
+        }
         setContent {
             val base = AppSettings.base
             val style = AppSettings.style

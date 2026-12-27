@@ -9,6 +9,7 @@ import android.app.TimePickerDialog
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
@@ -23,7 +24,44 @@ import java.util.Date
 import java.util.Locale
 
 /** A notification tap that should open the listed cards in a study screen. */
-data class ReminderTarget(val deckId: Long, val cardIds: List<Long>)
+data class ReminderTarget(val deckId: Long, val cardIds: List<Long>, val at: Long = 0L)
+
+/** One reminder = a date/time attached to one or more cards of a deck. */
+data class ReminderGroup(
+    val deckId: Long,
+    val deckName: String,
+    val at: Long,
+    val cardIds: List<Long>
+) {
+    fun isDue(now: Long = System.currentTimeMillis()): Boolean = at <= now
+}
+
+/** All reminders stored in the database, grouped by deck and time, oldest first. */
+suspend fun loadReminderGroups(db: Db): List<ReminderGroup> {
+    return try {
+        val dao = db.dao()
+        val cards = dao.allReminderCards()
+        val deckNames = dao.allDecks().associate { it.id to it.name }
+        cards.groupBy { it.deckId to it.reminderAt }
+            .map { (key, list) ->
+                ReminderGroup(
+                    deckId = key.first,
+                    deckName = deckNames[key.first] ?: "Deck",
+                    at = key.second,
+                    cardIds = list.map { it.id }
+                )
+            }
+            .sortedWith(compareBy({ it.at }, { it.deckId }))
+    } catch (e: Exception) {
+        emptyList()
+    }
+}
+
+/** True when the app may post notifications on this Android version. */
+fun hasNotificationPermission(ctx: Context): Boolean {
+    return Build.VERSION.SDK_INT < 33 ||
+        ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+}
 
 /** A built-in reminder tune bundled with the app (same on every phone). */
 data class ReminderTune(val key: String, val label: String, val resId: Int)
@@ -99,17 +137,28 @@ object ReminderScheduler {
     const val EXTRA_AT = "extra_reminder_at"
     const val EXTRA_CARD_IDS = "extra_card_ids"
 
+    private fun alarmIntent(ctx: Context, deckId: Long, at: Long): Intent =
+        Intent(ctx, ReminderReceiver::class.java).apply {
+            action = ACTION_REMIND
+            putExtra(EXTRA_DECK_ID, deckId)
+            putExtra(EXTRA_AT, at)
+        }
+
+    private fun pendingIntent(ctx: Context, deckId: Long, at: Long): PendingIntent {
+        val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        return PendingIntent.getBroadcast(
+            ctx,
+            ReminderNotifications.notificationId(deckId, at),
+            alarmIntent(ctx, deckId, at),
+            flags
+        )
+    }
+
     fun schedule(ctx: Context, deckId: Long, at: Long) {
         if (at <= System.currentTimeMillis()) return
         try {
             val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-            val intent = Intent(ctx, ReminderReceiver::class.java).apply {
-                action = ACTION_REMIND
-                putExtra(EXTRA_DECK_ID, deckId)
-                putExtra(EXTRA_AT, at)
-            }
-            val flags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            val pi = PendingIntent.getBroadcast(ctx, (deckId.toString() + "_" + at).hashCode(), intent, flags)
+            val pi = pendingIntent(ctx, deckId, at)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !am.canScheduleExactAlarms()) {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
             } else {
@@ -118,23 +167,46 @@ object ReminderScheduler {
         } catch (e: Exception) {
             try {
                 val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-                val intent = Intent(ctx, ReminderReceiver::class.java).apply {
-                    action = ACTION_REMIND
-                    putExtra(EXTRA_DECK_ID, deckId)
-                    putExtra(EXTRA_AT, at)
-                }
-                val pi = PendingIntent.getBroadcast(
-                    ctx, (deckId.toString() + "_" + at).hashCode(), intent,
-                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-                )
-                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi)
+                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pendingIntent(ctx, deckId, at))
             } catch (e2: Exception) { }
         }
     }
 
+    fun cancel(ctx: Context, deckId: Long, at: Long) {
+        try {
+            val am = ctx.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+            am.cancel(pendingIntent(ctx, deckId, at))
+        } catch (e: Exception) { }
+    }
+
+    private fun statePrefs(ctx: Context) = ctx.getSharedPreferences("reminder_state", 0)
+    private fun postedKey(deckId: Long, at: Long): String = "posted_${deckId}_$at"
+
+    /** True once this reminder's system notification has been posted and not dismissed. */
+    fun isPosted(ctx: Context, deckId: Long, at: Long): Boolean =
+        statePrefs(ctx).getBoolean(postedKey(deckId, at), false)
+
+    fun markPosted(ctx: Context, deckId: Long, at: Long) {
+        statePrefs(ctx).edit().putBoolean(postedKey(deckId, at), true).apply()
+    }
+
+    fun unmarkPosted(ctx: Context, deckId: Long, at: Long) {
+        statePrefs(ctx).edit().remove(postedKey(deckId, at)).apply()
+    }
+
     suspend fun setReminder(ctx: Context, db: Db, deckId: Long, cardIds: List<Long>, at: Long) {
         if (cardIds.isEmpty()) return
-        db.dao().setReminder(cardIds, at)
+        val dao = db.dao()
+        val oldAts = cardIds.mapNotNull { dao.card(it)?.reminderAt }.filter { it > 0 }.distinct()
+        dao.setReminder(cardIds, at)
+        for (old in oldAts) {
+            if (old != at && dao.cardsWithReminderAt(deckId, old).isEmpty()) {
+                ReminderNotifications.cancel(ctx, deckId, old)
+                cancel(ctx, deckId, old)
+                unmarkPosted(ctx, deckId, old)
+            }
+        }
+        unmarkPosted(ctx, deckId, at)
         schedule(ctx, deckId, at)
     }
 
@@ -144,6 +216,70 @@ object ReminderScheduler {
             val future = db.dao().futureReminders(now)
             future.groupBy { it.deckId to it.reminderAt }.forEach { (key, _) ->
                 schedule(ctx, key.first, key.second)
+            }
+        } catch (e: Exception) { }
+    }
+
+    /** Cancel notifications/alarms for posted reminders whose cards no longer carry that reminder. */
+    suspend fun reconcileStalePosted(ctx: Context, db: Db) {
+        try {
+            val dao = db.dao()
+            val posted = statePrefs(ctx).all.keys.mapNotNull { key ->
+                if (!key.startsWith("posted_")) return@mapNotNull null
+                val rest = key.removePrefix("posted_")
+                val sep = rest.indexOf('_')
+                if (sep <= 0) return@mapNotNull null
+                val deckId = rest.substring(0, sep).toLongOrNull() ?: return@mapNotNull null
+                val at = rest.substring(sep + 1).toLongOrNull() ?: return@mapNotNull null
+                deckId to at
+            }
+            for ((deckId, at) in posted) {
+                if (dao.cardsWithReminderAt(deckId, at).isEmpty()) {
+                    ReminderNotifications.cancel(ctx, deckId, at)
+                    cancel(ctx, deckId, at)
+                    unmarkPosted(ctx, deckId, at)
+                }
+            }
+        } catch (e: Exception) { }
+    }
+
+    /** Post notifications for reminders whose time has already arrived. */
+    suspend fun syncDueNotifications(ctx: Context, db: Db) {
+        try {
+            reconcileStalePosted(ctx, db)
+            val now = System.currentTimeMillis()
+            val groups = loadReminderGroups(db).filter { it.at <= now }
+            for (g in groups) {
+                ReminderNotifications.showReminder(ctx, g.deckId, g.deckName, g.at, g.cardIds)
+            }
+        } catch (e: Exception) { }
+    }
+
+    /**
+     * Clear one active reminder (its cards' reminderAt and its notification/dot).
+     * Used when the reminder's cards are finished or the reminder is dismissed.
+     * Pass [at] (the reminder group's time) so its notification/alarm is also
+     * cleared when studying already reset the last card's reminderAt.
+     */
+    suspend fun dismissReminder(
+        ctx: Context,
+        db: Db,
+        deckId: Long,
+        cardIds: List<Long>,
+        at: Long = 0L
+    ) {
+        if (cardIds.isEmpty() && at <= 0L) return
+        try {
+            val dao = db.dao()
+            val currentAts = cardIds.mapNotNull { dao.card(it)?.reminderAt }.filter { it > 0 }
+            val ats = (currentAts + listOf(at).filter { it > 0 }).distinct()
+            if (cardIds.isNotEmpty()) dao.clearReminder(cardIds)
+            for (t in ats) {
+                if (dao.cardsWithReminderAt(deckId, t).isEmpty()) {
+                    ReminderNotifications.cancel(ctx, deckId, t)
+                    cancel(ctx, deckId, t)
+                    unmarkPosted(ctx, deckId, t)
+                }
             }
         } catch (e: Exception) { }
     }
@@ -165,8 +301,9 @@ class ReminderReceiver : BroadcastReceiver() {
                 if (cards.isNotEmpty()) {
                     val deckName = dao.deck(deckId)?.name ?: "Deck"
                     val ids = cards.map { it.id }
-                    ReminderNotifications.showReminder(context, deckId, deckName, ids)
-                    dao.clearReminder(ids)
+                    // Keep reminderAt so the in-app reminder stays active until
+                    // the cards are studied or the reminder is dismissed.
+                    ReminderNotifications.showReminder(context, deckId, deckName, at, ids)
                 }
             } catch (e: Exception) {
             } finally {
@@ -176,14 +313,43 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 }
 
+/** Restores reminder alarms after reboot or package update and posts overdue ones. */
+class ReminderBootReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        try { AppSettings.init(context) } catch (e: Exception) { }
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val db = Db.get(context)
+                ReminderScheduler.rescheduleAll(context, db)
+                ReminderScheduler.syncDueNotifications(context, db)
+            } catch (e: Exception) {
+            } finally {
+                pending.finish()
+            }
+        }
+    }
+}
+
 object ReminderNotifications {
-    fun showReminder(ctx: Context, deckId: Long, deckName: String, cardIds: List<Long>) {
+    /** Stable notification/alarm ID for one reminder (deck + time). */
+    fun notificationId(deckId: Long, at: Long): Int =
+        (deckId.toString() + "_" + at).hashCode()
+
+    /** Returns true only when the notification was actually posted (now or earlier). */
+    @Synchronized
+    fun showReminder(
+        ctx: Context,
+        deckId: Long,
+        deckName: String,
+        at: Long,
+        cardIds: List<Long>
+    ): Boolean {
         try {
-            if (!AppSettings.reminderEnabled) return
-            if (Build.VERSION.SDK_INT >= 33 &&
-                ctx.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
-                android.content.pm.PackageManager.PERMISSION_GRANTED
-            ) return
+            if (!AppSettings.reminderEnabled) return false
+            if (!hasNotificationPermission(ctx)) return false
+            if (cardIds.isEmpty()) return false
+            if (ReminderScheduler.isPosted(ctx, deckId, at)) return true
 
             val tune = ReminderTunes.byKey(AppSettings.reminderSound)
             val vibration = AppSettings.reminderVibration
@@ -196,6 +362,7 @@ object ReminderNotifications {
                     channelId, "Revision reminders", NotificationManager.IMPORTANCE_HIGH
                 ).apply {
                     description = "Reminders for wrong cards"
+                    setShowBadge(true)
                     setSound(
                         soundUri,
                         AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build()
@@ -209,15 +376,17 @@ object ReminderNotifications {
             val intent = Intent(ctx, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
                 putExtra(ReminderScheduler.EXTRA_DECK_ID, deckId)
+                putExtra(ReminderScheduler.EXTRA_AT, at)
                 putExtra(ReminderScheduler.EXTRA_CARD_IDS, cardIds.toLongArray())
             }
+            val id = notificationId(deckId, at)
             val pi = PendingIntent.getActivity(
-                ctx, deckId.hashCode(), intent,
+                ctx, id, intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val count = cardIds.size
             val builder = NotificationCompat.Builder(ctx, channelId)
-                .setSmallIcon(android.R.drawable.ic_dialog_info)
+                .setSmallIcon(R.drawable.ic_stat_flashcards)
                 .setContentTitle(
                     "Revise $count wrong card${if (count == 1) "" else "s"} from $deckName"
                 )
@@ -225,12 +394,25 @@ object ReminderNotifications {
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
                 .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setAutoCancel(true)
+                .setNumber(count)
+                .setBadgeIconType(NotificationCompat.BADGE_ICON_SMALL)
                 .setContentIntent(pi)
             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
                 builder.setSound(soundUri)
                 if (vibration) builder.setVibrate(pattern)
             }
-            nm.notify((deckId.toString() + channelId).hashCode(), builder.build())
+            nm.notify(id, builder.build())
+            ReminderScheduler.markPosted(ctx, deckId, at)
+            return true
+        } catch (e: Exception) {
+            return false
+        }
+    }
+
+    fun cancel(ctx: Context, deckId: Long, at: Long) {
+        try {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.cancel(notificationId(deckId, at))
         } catch (e: Exception) { }
     }
 }

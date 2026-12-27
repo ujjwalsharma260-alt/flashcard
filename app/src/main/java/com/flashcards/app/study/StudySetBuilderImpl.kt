@@ -1,7 +1,7 @@
 package com.flashcards.app.study
 
 import kotlin.math.max
-import kotlin.math.roundToInt
+import kotlin.math.min
 
 private const val DAY = 86_400_000L
 private const val DEFAULT_LIMIT = 500
@@ -10,10 +10,11 @@ private const val DEFAULT_LIMIT = 500
  * Production study-set builder.
  *
  * Normal Study ([StudyMode.DueAndNew]) follows the agreed set-driven model:
- * Set 1 is the first unintroduced cards in deck order; later sets mix the
- * eligible wrong cards (configurable percentage, rounded to nearest) with
- * the next unintroduced cards. There is no daily cap and no calendar due
- * scheduling in this mode. Special modes keep their focused behavior.
+ * Set 1 is the first unintroduced cards in deck order; later sets put the
+ * next unintroduced cards first and eligible wrong cards at the back, up to
+ * the configured cap and the set size. Wrong cards that do not fit wait for
+ * the next set (longest-waiting first). There is no daily cap and no calendar
+ * due scheduling in this mode. Special modes keep their focused behavior.
  */
 class StudySetBuilderImpl(
     private val cardDao: CardDao,
@@ -64,22 +65,24 @@ class StudySetBuilderImpl(
             )
         }
 
-        val carryPercent = if (settings.carryOver) settings.carryPercent.coerceAtLeast(0) else 0
-        val wrongSlots = if (carryPercent > 0) ((setSize * carryPercent) / 100.0).roundToInt() else 0
-
+        val maxWrong = if (settings.wrongCardCap > 0) settings.wrongCardCap else Int.MAX_VALUE
         val pickedWrong: List<Card>
         val pickedNew: List<Card>
         if (unintroduced.isEmpty()) {
             // Once every card has been introduced, sets contain only wrong cards.
-            pickedWrong = eligibleWrong.take(setSize)
+            pickedWrong = eligibleWrong.take(min(setSize, maxWrong))
             pickedNew = emptyList()
-        } else {
-            pickedWrong = eligibleWrong.take(wrongSlots.coerceAtMost(eligibleWrong.size))
+        } else if (settings.carryOver) {
+            pickedWrong = eligibleWrong.take(min(setSize, maxWrong))
             val newSlots = (setSize - pickedWrong.size).coerceAtLeast(0)
             pickedNew = unintroduced.take(newSlots)
+        } else {
+            pickedWrong = emptyList()
+            pickedNew = unintroduced.take(setSize)
         }
 
-        val cardIds = (pickedWrong + pickedNew).map { it.id }
+        // New cards always come first; wrong cards take the back slots.
+        val cardIds = (pickedNew + pickedWrong).map { it.id }
         return SetBuildResult(
             cardIds = cardIds,
             allIntroduced = unintroduced.isEmpty(),

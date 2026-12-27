@@ -27,6 +27,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -59,7 +60,8 @@ fun CardRowItem(r: CardRow, selected: Boolean, showDeck: Boolean, onClick: () ->
 fun HomeScreen(
     db: Db, theme: Int, onTheme: (Int) -> Unit,
     open: (Long) -> Unit, study: (Long, Int, ResumeBehavior) -> Unit, browse: (String) -> Unit, editCard: (Long, Long) -> Unit, importText: (Long, String) -> Unit,
-    openSettings: () -> Unit, openHelp: () -> Unit, openKolb: () -> Unit, openPackageImport: () -> Unit
+    openSettings: () -> Unit, openHelp: () -> Unit, openKolb: () -> Unit, openPackageImport: () -> Unit,
+    openReminders: () -> Unit, studyReminder: (Long, List<Long>, Long) -> Unit
 ) {
     val dao = db.dao()
     val ctx = LocalContext.current
@@ -87,6 +89,20 @@ fun HomeScreen(
     var folderText by remember { mutableStateOf("") }
     var moveTarget by remember { mutableStateOf<DeckInfo?>(null) }
     var moveFolder by remember { mutableStateOf("") }
+    var reminderGroups by remember { mutableStateOf<List<ReminderGroup>>(emptyList()) }
+    var reminderNow by remember { mutableStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            try { ReminderScheduler.syncDueNotifications(ctx, db) } catch (e: Exception) { }
+            reminderGroups = loadReminderGroups(db)
+            reminderNow = System.currentTimeMillis()
+            kotlinx.coroutines.delay(15_000L)
+        }
+    }
+    val dueReminders = reminderGroups.filter { it.at <= reminderNow }
+    val upcomingReminders = reminderGroups.filter { it.at > reminderNow }
+    val allReminders = dueReminders + upcomingReminders
     val shown = decks.filter { q.isBlank() || it.name.contains(q.trim(), ignoreCase = true) }
     val grouped = shown.groupBy { it.folder.ifBlank { "Uncategorized" } }
     val folderNames = grouped.keys.sortedBy { it.lowercase() }
@@ -180,6 +196,9 @@ fun HomeScreen(
                         )
                     },
                     actions = {
+                        IconButton(onClick = openReminders, modifier = Modifier.neumorphIcon()) {
+                            Text("🔔", fontSize = 18.sp)
+                        }
                         IconButton(onClick = { searchOpen = false; q = "" }, modifier = Modifier.neumorphIcon()) {
                             Icon(Icons.Default.Close, contentDescription = "Close search")
                         }
@@ -187,6 +206,9 @@ fun HomeScreen(
                 )
             } else {
                 TopAppBar(title = { Text("My Decks") }, actions = {
+                    IconButton(onClick = openReminders, modifier = Modifier.neumorphIcon()) {
+                        Text("🔔", fontSize = 18.sp)
+                    }
                     IconButton(onClick = { searchOpen = true }, modifier = Modifier.neumorphIcon()) {
                         Icon(Icons.Default.Search, contentDescription = "Search")
                     }
@@ -222,6 +244,64 @@ fun HomeScreen(
             if (shown.isEmpty() && hits.isEmpty()) Text(if (q.isBlank()) "No decks yet. Tap + Create Deck." else "Nothing matches \"$q\".", Modifier.padding(24.dp))
             LazyColumn(state = homeList, verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 88.dp)) {
                 if (q.isBlank()) {
+                    if (allReminders.isNotEmpty()) {
+                        item(key = "reminders") {
+                            AppCard(Modifier.fillMaxWidth()) {
+                                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        if (dueReminders.isNotEmpty()) "⏰ Reminder: time to revise" else "🔔 Reminders",
+                                        style = MaterialTheme.typography.titleMedium
+                                    )
+                                    allReminders.forEachIndexed { idx, g ->
+                                        val isDue = g.at <= reminderNow
+                                        Row(
+                                            Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(
+                                                Modifier.weight(1f).clickable { studyReminder(g.deckId, g.cardIds, g.at) }
+                                            ) {
+                                                val n = g.cardIds.size
+                                                Text(
+                                                    "${g.deckName}: $n wrong card${if (n == 1) "" else "s"}",
+                                                    style = MaterialTheme.typography.bodyMedium
+                                                )
+                                                Text(
+                                                    (if (isDue) "Due now · tap to study now" else "Upcoming · tap to study early") +
+                                                        " · ${formatReminderTime(g.at)}",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    ReminderScheduler.dismissReminder(ctx, db, g.deckId, g.cardIds, g.at)
+                                                    reminderGroups = loadReminderGroups(db)
+                                                }
+                                            }) { Text("Dismiss") }
+                                        }
+                                        if (idx < allReminders.lastIndex) HorizontalDivider()
+                                    }
+                                    Row(
+                                        Modifier.fillMaxWidth().clickable { openReminders() },
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            "Open Reminders",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Text(
+                                            "›",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     item(key = "kolbs") {
                         AppCard(
                             modifier = Modifier.fillMaxWidth().clickable { openKolb() }
@@ -357,6 +437,7 @@ fun DeckScreen(
     val dao = db.dao()
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val requestNotificationPermission = rememberNotificationPermission()
     val infoFlow = remember { dao.decks() }
     val infos by infoFlow.collectAsState(emptyList())
     val info = infos.firstOrNull { it.id == deckId }
@@ -736,12 +817,14 @@ fun DeckScreen(
                         }
                         TextButton(onClick = {
                             pickReminderDateTime(ctx) { at ->
-                                scope.launch {
-                                    try {
-                                        ReminderScheduler.setReminder(ctx, db, deckId, listOf(c.id), at)
-                                        toast(ctx, "Reminder set")
-                                        wrongRefresh += 1
-                                    } catch (e: Exception) { toast(ctx, "Could not set reminder") }
+                                requestNotificationPermission {
+                                    scope.launch {
+                                        try {
+                                            ReminderScheduler.setReminder(ctx, db, deckId, listOf(c.id), at)
+                                            toast(ctx, "Reminder set")
+                                            wrongRefresh += 1
+                                        } catch (e: Exception) { toast(ctx, "Could not set reminder") }
+                                    }
                                 }
                             }
                         }) { Text("⏰ Set") }
@@ -750,12 +833,14 @@ fun DeckScreen(
                 if (wrongCards.size > 1) {
                     TextButton(onClick = {
                         pickReminderDateTime(ctx) { at ->
-                            scope.launch {
-                                try {
-                                    ReminderScheduler.setReminder(ctx, db, deckId, wrongCards.map { it.id }, at)
-                                    toast(ctx, "Reminder set for all wrong cards")
-                                    wrongRefresh += 1
-                                } catch (e: Exception) { toast(ctx, "Could not set reminder") }
+                            requestNotificationPermission {
+                                scope.launch {
+                                    try {
+                                        ReminderScheduler.setReminder(ctx, db, deckId, wrongCards.map { it.id }, at)
+                                        toast(ctx, "Reminder set for all wrong cards")
+                                        wrongRefresh += 1
+                                    } catch (e: Exception) { toast(ctx, "Could not set reminder") }
+                                }
                             }
                         }
                     }) { Text("⏰ Remind me to revise all") }

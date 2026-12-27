@@ -14,9 +14,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * Tests for the agreed set-driven study engine:
- * same-set retries, wrong-pool checks with increasing set waits,
- * clearing after N consecutive checks, saved progress, and end notices.
+ * Tests for the set-driven study engine: fixed-size sets, the separate
+ * between-set review round, first-attempt-only wrong-card checks, editable
+ * slash spacing, saved progress, and end-of-set notices.
  */
 class SetDrivenStudyTest {
 
@@ -28,17 +28,19 @@ class SetDrivenStudyTest {
         misses: Int = 0,
         streak: Int = 0,
         wrongEligibleSet: Int = 0,
-        reps: Int = 0
+        reps: Int = 0,
+        reminderAt: Long = 0L
     ): Card = Card(
         id = id, deckId = 1, front = "Front $id", back = "Back $id",
         state = state, misses = misses, streak = streak,
-        wrongEligibleSet = wrongEligibleSet, reps = reps
+        wrongEligibleSet = wrongEligibleSet, reps = reps,
+        reminderAt = reminderAt
     )
 
     private fun controller(
         dao: FakeCardDao,
         progress: FakeProgressDao,
-        settings: StudySettings = StudySettings(sessionSize = 10, carryPercent = 25, clearChecks = 4),
+        settings: StudySettings = StudySettings(sessionSize = 10),
         clock: FakeClock = FakeClock().apply { setTime(now) }
     ): StudyControllerImpl {
         val builder = StudySetBuilderImpl(dao, clock, settings)
@@ -66,183 +68,325 @@ class SetDrivenStudyTest {
         )
     }
 
-    private suspend fun rateUntilComplete(handle: SessionHandle) {
-        var guard = 0
-        while (!handle.state.first().isComplete && guard < 100) {
-            handle.rate(Rating.Good)
-            guard++
-        }
-    }
-
-    // ── Same-set retry ──────────────────────────────────────────────
+    // ── Set count and between-set review ────────────────────────────
 
     @Test
-    fun againRepeatsAtEndOfSameSetAndRetryGoodDoesNotClearWrong() = runTest {
+    fun setFinishesAtItsCardCountThenReviewsMissedCardsSeparately() = runTest {
         val dao = FakeCardDao()
         for (i in 1L..4L) dao.saveCard(card(i))
         val progress = FakeProgressDao()
-        val c = controller(dao, progress, StudySettings(sessionSize = 10, retryMissed = true))
+        val c = controller(dao, progress, StudySettings(sessionSize = 4))
 
         val h = c.start(StudyConfig(deckId = 1))
-        h.rate(Rating.Again) // card 1 wrong
-        val afterAgain = dao.getCard(1)!!
-        assertEquals(1, afterAgain.misses)
-        assertEquals(0, afterAgain.streak)
-        assertEquals(2, afterAgain.wrongEligibleSet)
+        assertEquals(4, h.state.first().total)
+        assertEquals(SessionPhase.Set, h.state.first().phase)
 
-        // Next cards are 2, 3, 4; then card 1 repeats at the end.
+        h.rate(Rating.Again) // card 1 missed in the first pass
+        val afterAgain = h.state.first()
+        assertEquals(SessionPhase.Set, afterAgain.phase)
+        assertEquals(1, afterAgain.position)
+        assertEquals(2L, afterAgain.card?.id)
+        assertEquals(4, afterAgain.total)
+
+        val dbAfterAgain = dao.getCard(1)!!
+        assertEquals(1, dbAfterAgain.misses)
+        assertEquals(0, dbAfterAgain.streak)
+        assertEquals(2, dbAfterAgain.wrongEligibleSet)
+
         h.rate(Rating.Good) // 2
         h.rate(Rating.Good) // 3
         h.rate(Rating.Good) // 4
-        val beforeRetry = h.state.first()
-        assertEquals(1L, beforeRetry.card?.id)
-        assertEquals(5, beforeRetry.total)
-        assertFalse(beforeRetry.isComplete)
 
-        h.rate(Rating.Good) // retry of card 1
+        // The set stays at 4 cards; card 1 starts a separate review round.
+        val review = h.state.first()
+        assertEquals(SessionPhase.Review, review.phase)
+        assertEquals(1L, review.card?.id)
+        assertEquals(1, review.total)
+        assertFalse(review.isComplete)
+
+        // First-attempt Good in the review counts as check #1.
+        h.rate(Rating.Good)
         val done = h.state.first()
+        assertEquals(SessionPhase.Set, done.phase)
         assertTrue(done.isComplete)
+        assertEquals(4, done.total)
         assertEquals(listOf(1L), done.wrongCardIds)
         assertNotNull(done.notice)
         assertTrue(done.notice!!.contains("All 4 cards have been introduced"))
 
-        // Same-set retry success does NOT count as a correct check.
-        val afterRetry = dao.getCard(1)!!
-        assertEquals(1, afterRetry.misses)
-        assertEquals(0, afterRetry.streak)
-        assertEquals(2, afterRetry.wrongEligibleSet)
+        val reviewed = dao.getCard(1)!!
+        assertEquals(1, reviewed.misses)
+        assertEquals(1, reviewed.streak)
+        assertEquals(2, reviewed.wrongEligibleSet)
     }
 
     @Test
-    fun wrongCardStaysInPoolAfterRetryAndAppearsInNextSet() = runTest {
+    fun reviewAgainRepeatsCardAndRetryGoodAddsNoCheck() = runTest {
         val dao = FakeCardDao()
-        for (i in 1L..4L) dao.saveCard(card(i))
+        for (i in 1L..2L) dao.saveCard(card(i))
         val progress = FakeProgressDao()
-        val c = controller(dao, progress, StudySettings(sessionSize = 4, carryPercent = 25, retryMissed = true))
+        val c = controller(dao, progress, StudySettings(sessionSize = 2))
 
         val h = c.start(StudyConfig(deckId = 1))
-        h.rate(Rating.Again)
-        rateUntilComplete(h) // finishes 2,3,4 and retries card1 Good
+        h.rate(Rating.Again) // card 1
+        h.rate(Rating.Good) // card 2 -> enter review of card 1
 
-        // Set 2 is built: 25% of 4 = 1 wrong slot -> card 1 (eligible set 2)
+        val review = h.state.first()
+        assertEquals(SessionPhase.Review, review.phase)
+        assertEquals(1L, review.card?.id)
+        assertEquals(1, review.total)
+
+        // Again in review re-queues the card and resets its check count.
+        h.rate(Rating.Again)
+        val repeated = h.state.first()
+        assertEquals(SessionPhase.Review, repeated.phase)
+        assertEquals(1L, repeated.card?.id)
+        assertEquals(2, repeated.total)
+        assertEquals(1, repeated.position)
+        var db = dao.getCard(1)!!
+        assertEquals(2, db.misses)
+        assertEquals(0, db.streak)
+        assertEquals(2, db.wrongEligibleSet)
+
+        // Good on the retry finishes the review but adds no correct check.
+        h.rate(Rating.Good)
+        val done = h.state.first()
+        assertTrue(done.isComplete)
+        assertEquals(SessionPhase.Set, done.phase)
+        db = dao.getCard(1)!!
+        assertEquals(2, db.misses)
+        assertEquals(0, db.streak)
+        assertEquals(2, db.wrongEligibleSet)
+    }
+
+    @Test
+    fun reviewGoodUsesSlashSpacingAndSetWaits() = runTest {
+        val dao = FakeCardDao()
+        dao.saveCard(card(1))
+        val progress = FakeProgressDao()
+        val settings = StudySettings(sessionSize = 1, wrongCardSpacing = "1/2/4")
+        val c = controller(dao, progress, settings)
+
+        val h = c.start(StudyConfig(deckId = 1))
+        h.rate(Rating.Again) // missed in set 1 -> review
+        assertEquals(SessionPhase.Review, h.state.first().phase)
+
+        // Check 1 in the review waits 1 set, so the card returns in set 3.
+        h.rate(Rating.Good)
+        assertTrue(h.state.first().isComplete)
+        var db = dao.getCard(1)!!
+        assertEquals(1, db.streak)
+        assertEquals(3, db.wrongEligibleSet)
+
+        // Set 2 skips it.
         val h2 = c.start(StudyConfig(deckId = 1))
         val s2 = h2.state.first()
         assertEquals(2, s2.setNumber)
-        assertEquals(1L, s2.card?.id)
+        assertTrue(s2.isComplete)
+        assertNull(s2.card)
+
+        // Set 3 includes it; check 2 waits 2 sets -> eligible set 6.
+        val h3 = c.start(StudyConfig(deckId = 1))
+        val s3 = h3.state.first()
+        assertEquals(3, s3.setNumber)
+        assertEquals(1L, s3.card?.id)
+        h3.rate(Rating.Good)
+        db = dao.getCard(1)!!
+        assertEquals(2, db.streak)
+        assertEquals(6, db.wrongEligibleSet)
     }
 
-    // ── Increasing set waits and clearing ───────────────────────────
+    @Test
+    fun reviewMissedOffSkipsTheReviewRound() = runTest {
+        val dao = FakeCardDao()
+        dao.saveCard(card(1))
+        dao.saveCard(card(2))
+        val progress = FakeProgressDao()
+        val c = controller(dao, progress, StudySettings(sessionSize = 2, reviewMissed = false))
+
+        val h = c.start(StudyConfig(deckId = 1))
+        h.rate(Rating.Again) // card 1
+        val afterAgain = h.state.first()
+        assertEquals(SessionPhase.Set, afterAgain.phase)
+        assertEquals(2L, afterAgain.card?.id)
+
+        h.rate(Rating.Good) // card 2 -> set done, no review
+        val done = h.state.first()
+        assertEquals(SessionPhase.Set, done.phase)
+        assertTrue(done.isComplete)
+        assertEquals(2, done.total)
+        assertEquals(listOf(1L), done.wrongCardIds)
+
+        val db = dao.getCard(1)!!
+        assertEquals(1, db.misses)
+        assertEquals(0, db.streak)
+        assertEquals(2, db.wrongEligibleSet)
+    }
+
+    // ── Consecutive first-attempt checks and clearing ───────────────
 
     @Test
-    fun correctChecksIncreaseSetWaitsAndClearAfterFour() = runTest {
+    fun defaultSpacingClearsWrongCardAfterFourFirstAttemptChecks() = runTest {
         val dao = FakeCardDao()
-        dao.saveCard(card(1, state = 2, misses = 1, streak = 0, wrongEligibleSet = 2))
-        for (i in 10L..29L) dao.saveCard(card(i))
+        dao.saveCard(card(1, state = 2, misses = 1, streak = 0, wrongEligibleSet = 1, reminderAt = 12345L))
         val progress = FakeProgressDao()
-        val c = controller(dao, progress, StudySettings(sessionSize = 10, carryPercent = 25, clearChecks = 4))
+        val c = controller(dao, progress, StudySettings(sessionSize = 1))
 
-        // Check 1 in set 2 -> sits out 1 set -> eligible set 4
-        saveProgressAtSetStart(progress, 2)
-        var h = c.start(StudyConfig(deckId = 1))
-        assertEquals(2, h.state.first().setNumber)
-        assertEquals(1L, h.state.first().card?.id)
-        h.rate(Rating.Good)
+        saveProgressAtSetStart(progress, 1)
+        val h1 = c.start(StudyConfig(deckId = 1))
+        assertEquals(1, h1.state.first().setNumber)
+        assertEquals(1L, h1.state.first().card?.id)
+        h1.rate(Rating.Good)
         var db = dao.getCard(1)!!
         assertEquals(1, db.streak)
         assertEquals(1, db.misses)
-        assertEquals(4, db.wrongEligibleSet)
+        assertEquals(2, db.wrongEligibleSet)
 
-        // Set 3: still sitting out
-        saveProgressAtSetStart(progress, 3)
-        h = c.start(StudyConfig(deckId = 1))
-        val set3 = h.state.first()
-        assertFalse(set3.card?.id == 1L)
-
-        // Check 2 in set 4 -> sits out 2 sets -> eligible set 7
-        saveProgressAtSetStart(progress, 4)
-        h = c.start(StudyConfig(deckId = 1))
-        assertEquals(1L, h.state.first().card?.id)
-        h.rate(Rating.Good)
+        val h2 = c.start(StudyConfig(deckId = 1))
+        assertEquals(2, h2.state.first().setNumber)
+        assertEquals(1L, h2.state.first().card?.id)
+        h2.rate(Rating.Good)
         db = dao.getCard(1)!!
         assertEquals(2, db.streak)
-        assertEquals(7, db.wrongEligibleSet)
+        assertEquals(3, db.wrongEligibleSet)
 
-        // Check 3 in set 7 -> sits out 4 sets -> eligible set 12
-        saveProgressAtSetStart(progress, 7)
-        h = c.start(StudyConfig(deckId = 1))
-        assertEquals(1L, h.state.first().card?.id)
-        h.rate(Rating.Good)
+        val h3 = c.start(StudyConfig(deckId = 1))
+        assertEquals(3, h3.state.first().setNumber)
+        h3.rate(Rating.Good)
         db = dao.getCard(1)!!
         assertEquals(3, db.streak)
-        assertEquals(12, db.wrongEligibleSet)
+        assertEquals(4, db.wrongEligibleSet)
 
-        // Set 11 still waits; check 4 in set 12 clears the card.
-        saveProgressAtSetStart(progress, 11)
-        h = c.start(StudyConfig(deckId = 1))
-        assertFalse(h.state.first().card?.id == 1L)
-
-        saveProgressAtSetStart(progress, 12)
-        h = c.start(StudyConfig(deckId = 1))
-        assertEquals(1L, h.state.first().card?.id)
-        h.rate(Rating.Good)
+        val h4 = c.start(StudyConfig(deckId = 1))
+        assertEquals(4, h4.state.first().setNumber)
+        h4.rate(Rating.Good)
         db = dao.getCard(1)!!
+        assertEquals(0, db.misses)
+        assertEquals(0, db.streak)
+        assertEquals(0, db.wrongEligibleSet)
+        assertEquals(0L, db.reminderAt)
+        val done = h4.state.first()
+        assertTrue(done.isComplete)
+        assertTrue(done.deckComplete)
+    }
+
+    @Test
+    fun clearingThresholdFollowsNumberOfSpacingWaitsPlusOne() = runTest {
+        val dao = FakeCardDao()
+        dao.saveCard(card(1, state = 2, misses = 1, streak = 1, wrongEligibleSet = 2))
+        val progress = FakeProgressDao()
+        val c = controller(dao, progress, StudySettings(sessionSize = 1, wrongCardSpacing = "0"))
+
+        saveProgressAtSetStart(progress, 2)
+        val h = c.start(StudyConfig(deckId = 1))
+        assertEquals(1L, h.state.first().card?.id)
+        h.rate(Rating.Good) // checks = 1 + 1 = 2 = clear threshold
+
+        val db = dao.getCard(1)!!
         assertEquals(0, db.misses)
         assertEquals(0, db.streak)
         assertEquals(0, db.wrongEligibleSet)
     }
 
     @Test
-    fun againResetsCorrectCheckCountAndMakesEligibleNextSet() = runTest {
+    fun anyMissResetsStreakAndMakesCardEligibleNextSet() = runTest {
         val dao = FakeCardDao()
         dao.saveCard(card(1, state = 2, misses = 1, streak = 2, wrongEligibleSet = 2))
-        for (i in 10L..29L) dao.saveCard(card(i))
         val progress = FakeProgressDao()
-        val c = controller(dao, progress)
+        val c = controller(dao, progress, StudySettings(sessionSize = 1))
 
         saveProgressAtSetStart(progress, 2)
         val h = c.start(StudyConfig(deckId = 1))
         h.rate(Rating.Again)
 
-        val db = dao.getCard(1)!!
+        var db = dao.getCard(1)!!
         assertEquals(2, db.misses)
         assertEquals(0, db.streak)
         assertEquals(3, db.wrongEligibleSet)
-    }
 
-    @Test
-    fun clearingThresholdIsConfigurable() = runTest {
-        val dao = FakeCardDao()
-        dao.saveCard(card(1, state = 2, misses = 1, streak = 1, wrongEligibleSet = 2))
-        for (i in 10L..29L) dao.saveCard(card(i))
-        val progress = FakeProgressDao()
-        val settings = StudySettings(sessionSize = 10, carryPercent = 25, clearChecks = 2)
-        val c = controller(dao, progress, settings)
-
-        saveProgressAtSetStart(progress, 2)
-        val h = c.start(StudyConfig(deckId = 1))
-        h.rate(Rating.Good)
-
-        val db = dao.getCard(1)!!
-        assertEquals(0, db.misses)
-        assertEquals(0, db.streak)
-    }
-
-    @Test
-    fun retryMissedOffDoesNotAppendRetry() = runTest {
-        val dao = FakeCardDao()
-        for (i in 1L..2L) dao.saveCard(card(i))
-        val progress = FakeProgressDao()
-        val c = controller(dao, progress, StudySettings(sessionSize = 10, retryMissed = false))
-
-        val h = c.start(StudyConfig(deckId = 1))
+        // The set miss also starts the review round; retry Good adds no check.
+        val review = h.state.first()
+        assertEquals(SessionPhase.Review, review.phase)
         h.rate(Rating.Again)
-        val s = h.state.first()
-        assertEquals(1, s.position)
-        assertEquals(2L, s.card?.id)
-        assertEquals(2, s.total)
+        h.rate(Rating.Good) // retry Good
+        db = dao.getCard(1)!!
+        assertEquals(3, db.misses)
+        assertEquals(0, db.streak)
+        assertEquals(3, db.wrongEligibleSet)
+        assertTrue(h.state.first().isComplete)
     }
 
-    // ── Saved per-deck progress ─────────────────────────────────────
+    // ── Set composition ─────────────────────────────────────────────
+
+    @Test
+    fun nextSetPutsNewCardsFirstAndWrongCardsAtTheBack() = runTest {
+        val dao = FakeCardDao()
+        for (i in 1L..8L) dao.saveCard(card(i))
+        val progress = FakeProgressDao()
+        val c = controller(dao, progress, StudySettings(sessionSize = 4))
+
+        val h1 = c.start(StudyConfig(deckId = 1))
+        h1.rate(Rating.Again) // card 1
+        h1.rate(Rating.Good) // 2
+        h1.rate(Rating.Good) // 3
+        h1.rate(Rating.Good) // 4 -> review card 1
+        h1.rate(Rating.Good) // review check 1 -> eligible set 2 and finish
+
+        val h2 = c.start(StudyConfig(deckId = 1))
+        val s2 = h2.state.first()
+        assertEquals(2, s2.setNumber)
+        assertEquals(4, s2.total)
+        assertEquals(5L, s2.card?.id)
+        h2.next(); assertEquals(6L, h2.state.first().card?.id)
+        h2.next(); assertEquals(7L, h2.state.first().card?.id)
+        h2.next(); assertEquals(1L, h2.state.first().card?.id)
+    }
+
+    @Test
+    fun allIntroducedWithWrongRemainingNextSetHasOnlyWrongCards() = runTest {
+        val dao = FakeCardDao()
+        dao.saveCard(card(1, state = 0))
+        dao.saveCard(card(2, state = 2, misses = 1, wrongEligibleSet = 2))
+        val progress = FakeProgressDao()
+        val c = controller(dao, progress, StudySettings(sessionSize = 1, reviewMissed = false))
+
+        val h1 = c.start(StudyConfig(deckId = 1))
+        assertEquals(1L, h1.state.first().card?.id)
+        h1.rate(Rating.Good)
+        val done = h1.state.first()
+        assertTrue(done.allIntroduced)
+        assertNotNull(done.notice)
+        assertTrue(done.notice!!.contains("All 2 cards have been introduced"))
+
+        val h2 = c.start(StudyConfig(deckId = 1))
+        val s2 = h2.state.first()
+        assertEquals(2, s2.setNumber)
+        assertEquals(1, s2.total)
+        assertEquals(2L, s2.card?.id)
+    }
+
+    @Test
+    fun newCardAnsweredAgainJoinsWrongPoolAndReturnsInNextSet() = runTest {
+        val dao = FakeCardDao()
+        dao.saveCard(card(1))
+        val progress = FakeProgressDao()
+        val c = controller(dao, progress, StudySettings(sessionSize = 1, reviewMissed = false))
+
+        val h1 = c.start(StudyConfig(deckId = 1))
+        h1.rate(Rating.Again)
+        val db = dao.getCard(1)!!
+        assertEquals(2, db.state)
+        assertEquals(1, db.misses)
+        assertEquals(0, db.streak)
+        assertEquals(2, db.wrongEligibleSet)
+        assertTrue(h1.state.first().isComplete)
+
+        val h2 = c.start(StudyConfig(deckId = 1))
+        assertEquals(2, h2.state.first().setNumber)
+        assertEquals(1L, h2.state.first().card?.id)
+    }
+
+    // ── Saved progress and review resume ────────────────────────────
 
     @Test
     fun progressResumesSameSetAndPositionAfterReopen() = runTest {
@@ -267,7 +411,7 @@ class SetDrivenStudyTest {
         assertEquals(3L, s2.card?.id)
         assertEquals(10, s2.total)
 
-        rateUntilComplete(h2)
+        while (!h2.state.first().isComplete) h2.rate(Rating.Good)
         val h3 = c2.start(StudyConfig(deckId = 1))
         val s3 = h3.state.first()
         assertEquals(2, s3.setNumber)
@@ -276,27 +420,57 @@ class SetDrivenStudyTest {
     }
 
     @Test
-    fun whenAllIntroducedWithWrongRemainingNextSetHasOnlyWrongCards() = runTest {
+    fun progressResumesMidReviewQueueAndRetryState() = runTest {
         val dao = FakeCardDao()
-        dao.saveCard(card(1, state = 0)) // last new card
-        dao.saveCard(card(2, state = 2, misses = 1, wrongEligibleSet = 2))
+        dao.saveCard(card(1))
+        dao.saveCard(card(2))
         val progress = FakeProgressDao()
-        val settings = StudySettings(sessionSize = 1, carryPercent = 25, retryMissed = false)
-        val c = controller(dao, progress, settings)
+        val settings = StudySettings(sessionSize = 2)
+        val c1 = controller(dao, progress, settings)
 
-        val h1 = c.start(StudyConfig(deckId = 1))
-        assertEquals(1L, h1.state.first().card?.id)
-        h1.rate(Rating.Good)
-        val done = h1.state.first()
-        assertTrue(done.allIntroduced)
-        assertNotNull(done.notice)
-        assertTrue(done.notice!!.contains("All 2 cards have been introduced"))
+        val h1 = c1.start(StudyConfig(deckId = 1))
+        h1.rate(Rating.Again) // card 1 missed
+        h1.rate(Rating.Again) // card 2 missed -> review queue [1, 2]
+        val review = h1.state.first()
+        assertEquals(SessionPhase.Review, review.phase)
+        assertEquals(1L, review.card?.id)
+        assertEquals(2, review.total)
 
-        val h2 = c.start(StudyConfig(deckId = 1))
-        val s2 = h2.state.first()
-        assertEquals(2, s2.setNumber)
-        assertEquals(1, s2.total)
-        assertEquals(2L, s2.card?.id)
+        h1.rate(Rating.Again) // card 1 missed in review -> queue [1, 2, 1]
+        val paused = h1.state.first()
+        assertEquals(2L, paused.card?.id)
+        assertEquals(1, paused.position)
+        assertEquals(3, paused.total)
+
+        // Simulate closing and reopening the app during the review.
+        val c2 = controller(dao, progress, settings)
+        val h2 = c2.start(StudyConfig(deckId = 1))
+        val resumed = h2.state.first()
+        assertEquals(SessionPhase.Review, resumed.phase)
+        assertEquals(2L, resumed.card?.id)
+        assertEquals(1, resumed.position)
+        assertEquals(3, resumed.total)
+        assertEquals(1, resumed.setNumber)
+
+        // Card 2 was not missed in review: first-attempt Good adds check #1.
+        h2.rate(Rating.Good)
+        val afterCard2 = h2.state.first()
+        assertEquals(SessionPhase.Review, afterCard2.phase)
+        assertEquals(1L, afterCard2.card?.id)
+        val db2 = dao.getCard(2)!!
+        assertEquals(1, db2.misses)
+        assertEquals(1, db2.streak)
+        assertEquals(2, db2.wrongEligibleSet)
+
+        // Card 1 already got Again in review: retry Good adds no check.
+        h2.rate(Rating.Good)
+        val done = h2.state.first()
+        assertTrue(done.isComplete)
+        assertEquals(SessionPhase.Set, done.phase)
+        val db1 = dao.getCard(1)!!
+        assertEquals(2, db1.misses)
+        assertEquals(0, db1.streak)
+        assertEquals(2, db1.wrongEligibleSet)
     }
 
     @Test
@@ -312,22 +486,5 @@ class SetDrivenStudyTest {
         assertTrue(s.deckComplete)
         assertNotNull(s.notice)
         assertTrue(s.notice!!.contains("Deck complete"))
-    }
-
-    @Test
-    fun newCardAnsweredAgainEntersWrongPoolAndClearsReminderOnClear() = runTest {
-        val dao = FakeCardDao()
-        dao.saveCard(card(1, state = 2, misses = 1, streak = 3, wrongEligibleSet = 2).copy(reminderAt = 12345L))
-        for (i in 10L..29L) dao.saveCard(card(i))
-        val progress = FakeProgressDao()
-        val settings = StudySettings(sessionSize = 10, carryPercent = 25, clearChecks = 4)
-        val c = controller(dao, progress, settings)
-
-        saveProgressAtSetStart(progress, 2)
-        val h = c.start(StudyConfig(deckId = 1))
-        h.rate(Rating.Good)
-        val db = dao.getCard(1)!!
-        assertNull(db.misses.takeIf { it > 0 })
-        assertEquals(0L, db.reminderAt)
     }
 }

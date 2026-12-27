@@ -29,13 +29,15 @@ object AppSettings {
 
     var sessionSize by mutableStateOf(20)
     var newPerDay by mutableStateOf(20)
-    var retryMissed by mutableStateOf(true)
+    var reviewMissed by mutableStateOf(true)
     var carryOver by mutableStateOf(true)
-    var carryPercent by mutableStateOf(25)
+    /** Max wrong cards at the back of a later set; 0 = All. */
+    var wrongCardCap by mutableStateOf(0)
     var streakBonus by mutableStateOf(true)
     var streakN by mutableStateOf(3)
     var streakMult by mutableStateOf(1.5f)
-    var clearChecks by mutableStateOf(4)
+    /** Slash-separated sets to skip after each correct check, e.g. 0/0/0. */
+    var wrongCardSpacing by mutableStateOf("0/0/0")
     var reminderEnabled by mutableStateOf(true)
     var reminderSound by mutableStateOf("chime")
     var reminderVibration by mutableStateOf(true)
@@ -57,13 +59,13 @@ object AppSettings {
         accent = p.getLong("accent", 0L)
         sessionSize = p.getInt("sessionSize", 20)
         newPerDay = p.getInt("newPerDay", 20)
-        retryMissed = p.getBoolean("retryMissed", true)
+        reviewMissed = p.getBoolean("reviewMissed", p.getBoolean("retryMissed", true))
         carryOver = p.getBoolean("carryOver", true)
-        carryPercent = p.getInt("carryPercent", 25)
+        wrongCardCap = p.getInt("wrongCardCap", 0).coerceAtLeast(0)
         streakBonus = p.getBoolean("streakBonus", true)
         streakN = p.getInt("streakN", 3)
         streakMult = p.getFloat("streakMult", 1.5f)
-        clearChecks = p.getInt("clearChecks", 4)
+        wrongCardSpacing = p.getString("wrongCardSpacing", "0/0/0") ?: "0/0/0"
         reminderEnabled = p.getBoolean("reminderEnabled", true)
         reminderSound = p.getString("reminderSound", "chime") ?: "chime"
         reminderVibration = p.getBoolean("reminderVibration", true)
@@ -78,12 +80,12 @@ object AppSettings {
         ctx.getSharedPreferences("settings", 0).edit()
             .putInt("base", base).putInt("style", style)
             .putInt("intensity", intensity).putLong("accent", accent)
-            .putInt("sessionSize", sessionSize).putBoolean("retryMissed", retryMissed)
+            .putInt("sessionSize", sessionSize).putBoolean("reviewMissed", reviewMissed)
             .putInt("newPerDay", newPerDay)
-            .putBoolean("carryOver", carryOver).putInt("carryPercent", carryPercent)
+            .putBoolean("carryOver", carryOver).putInt("wrongCardCap", wrongCardCap)
             .putBoolean("streakBonus", streakBonus).putInt("streakN", streakN)
             .putFloat("streakMult", streakMult)
-            .putInt("clearChecks", clearChecks)
+            .putString("wrongCardSpacing", wrongCardSpacing)
             .putBoolean("reminderEnabled", reminderEnabled)
             .putString("reminderSound", reminderSound)
             .putBoolean("reminderVibration", reminderVibration)
@@ -95,8 +97,8 @@ object AppSettings {
 
     fun reset() {
         base = 0; style = 0; intensity = 70; accent = 0L
-        sessionSize = 20; newPerDay = 20; retryMissed = true; carryOver = true; carryPercent = 25
-        streakBonus = true; streakN = 3; streakMult = 1.5f; clearChecks = 4
+        sessionSize = 20; newPerDay = 20; reviewMissed = true; carryOver = true; wrongCardCap = 0
+        streakBonus = true; streakN = 3; streakMult = 1.5f; wrongCardSpacing = "0/0/0"
         reminderEnabled = true; reminderSound = "chime"; reminderVibration = true
         flipStyle = 1; ratingStyle = 0; showBorder = true
         cardTheme = 0
@@ -214,26 +216,47 @@ fun SettingsContent() {
         }
 
         Section(
-            "Repeat missed cards in the same set",
-            "ON: a missed card comes back at the end of the same set until you get it right. OFF: it only returns later."
-        ) { OnOff(s.retryMissed) { v -> changed { s.retryMissed = v } } }
+            "Review missed cards between sets",
+            "ON: after you finish a set, the cards you got wrong come back in a separate review round until you answer them Good. The set itself always stays at its card count. OFF: missed cards only return in later sets."
+        ) { OnOff(s.reviewMissed) { v -> changed { s.reviewMissed = v } } }
 
         Section(
             "Bring missed cards back in later sets",
-            "ON: cards you got wrong mix into the next sets. OFF: wrong cards wait until all new cards have been introduced, then sets contain only wrong cards."
+            "ON: cards you got wrong appear at the back of later sets after the new cards. OFF: wrong cards wait until all new cards have been introduced, then sets contain only wrong cards."
         ) {
             OnOff(s.carryOver) { v -> changed { s.carryOver = v } }
             if (s.carryOver) {
-                Text("How much of each set is older missed cards:")
-                Choices(listOf("10%" to 10, "25%" to 25, "40%" to 40), s.carryPercent) { v -> changed { s.carryPercent = v } }
+                Text("Wrong cards at end of set (new cards always come first):")
+                Choices(listOf("All" to 0) + (1..10).map { it.toString() to it }, s.wrongCardCap) { v -> changed { s.wrongCardCap = v } }
+                Text(
+                    if (s.wrongCardCap == 0) "All eligible wrong cards take the back slots, up to the set size. Overflow waits for the next set."
+                    else "At most ${s.wrongCardCap} wrong card${if (s.wrongCardCap == 1) "" else "s"} at the back; longest-waiting first, the rest wait for the next set.",
+                    style = MaterialTheme.typography.labelSmall
+                )
             }
         }
 
         Section(
-            "Clear wrong cards after",
-            "A wrong card leaves your wrong-card pool after this many correct answers in a row in later sets. Any miss resets the count. Same-set retries do not count."
+            "Wrong-card spacing",
+            "How many sets a wrong card sits out after each correct check, written with slashes (1–4 numbers, 0–99). Default 0/0/0 means it appears in the next 4 consecutive sets and clears on the 4th correct check in a row. Example: 1/2/4 waits 1 set, then 2 sets, then 4 sets and clears on check 4. Empty or invalid input falls back to 0/0/0. Any miss resets the count. Only Good on the first attempt in a set or review counts."
         ) {
-            Choices(listOf("2" to 2, "3" to 3, "4" to 4, "5" to 5), s.clearChecks) { v -> changed { s.clearChecks = v } }
+            OutlinedTextField(
+                value = s.wrongCardSpacing,
+                onValueChange = { v ->
+                    val cleaned = v.filter { it.isDigit() || it == '/' }.take(16)
+                    changed { s.wrongCardSpacing = cleaned }
+                },
+                label = { Text("Spacing (e.g. 0/0/0 or 1/2/4)") },
+                singleLine = true,
+                shape = fieldShape(),
+                colors = fieldColors(),
+                modifier = Modifier.fillMaxWidth().neumorphField()
+            )
+            Text(
+                "Current: ${s.wrongCardSpacing.ifBlank { "0/0/0" }} — " +
+                    com.flashcards.app.study.describeWrongCardSpacing(s.wrongCardSpacing),
+                style = MaterialTheme.typography.labelSmall
+            )
         }
 
         Section(

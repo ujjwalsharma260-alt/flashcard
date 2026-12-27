@@ -84,7 +84,7 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "On the LAST face, swipe:\n" +
         "UP = Good. You knew it, so the card comes back later.\n" +
         "LEFT = Good too (same as up).\n" +
-        "DOWN = Again. You missed it, so the card comes back soon, and again in this set until you get it right.\n" +
+        "DOWN = Again. You missed it, so it joins your wrong cards and comes back in the review round after the set, and again in later sets until cleared.\n" +
         "RIGHT = go back to the card before. It does not change your answer.\n\n" +
         "If a card still has faces you have not seen, swiping up or down just turns the card first.\n" +
         "At the bottom you see how far you are (3 of 112), your accuracy (Correct: 100%) and your streak. " +
@@ -98,17 +98,20 @@ private val helpSections: List<Pair<String, String>> = listOf(
 
     "9. Study sets (for example 20 cards at a time)" to
         "A deck can have 100 cards. Studying all of them at once is tiring. So you choose Cards per study set on the deck page: 10, 20, 30, 50 or All.\n\n" +
-        "Example: you pick 20. You study 20 cards. Say you press Again on 5 of them.\n" +
-        "Those 5 come back at the end of the set, again and again, until you get each one right. " +
-        "Only then does the set finish. (You can switch this off in Settings: Repeat missed cards in the same set.)\n" +
-        "Then tap Next set to get the next 20.\n\n" +
+        "Example: you pick 20. You study 20 cards. Say you press Again on 5 of them. The set still finishes at 20 cards.\n" +
+        "After the first pass, those 5 cards come back in a separate review round (not part of the 20). Cards you press Again on in the review repeat until you answer them Good. " +
+        "Only Good on the first attempt counts as a correct check; a Good after an Again in the same review does not add one.\n" +
+        "When the review is done, tap Next set to get the next set. You can switch the review off in Settings: Review missed cards between sets.\n\n" +
         "If you leave in the middle, the app remembers. Next time it asks: Continue where you left off, or Start over. You can tick Remember my choice for this deck.",
 
     "10. Missed cards that keep coming back" to
         "In Settings you can turn on: Bring missed cards back in later sets.\n\n" +
-        "Example with the 25% choice: you finished set 1 and missed 5 cards. Set 2 has 20 cards: 15 brand new cards and 5 older cards you struggled with. " +
-        "Those older cards keep joining new sets until you answer them correctly 3 times in a row.\n\n" +
-        "You can change the share: 10%, 25% or 40%. Turn the option off and every set has only new or due cards.",
+        "Wrong cards appear at the back of later sets, after the new cards. Set 2 has 20 cards: the wrong cards take back slots (up to your chosen limit), and new cards fill the front. " +
+        "The rest wait for the next set.\n\n" +
+        "Wrong cards at end of set lets you choose All (default) or a maximum number of wrong cards per later set.\n\n" +
+        "Wrong-card spacing controls how long a wrong card waits between correct checks, written with slashes (up to 4 numbers, 0-99), for example 0/0/0 (default) or 1/2/4. " +
+        "Only Good on the first attempt in a set or in the between-set review counts. A card leaves the wrong pool after enough correct checks in a row " +
+        "(one more than the number of spacing numbers; 4 for the default 0/0/0). Any Again resets the count to zero. Empty or invalid spacing falls back to 0/0/0.",
 
     "11. Correct again and again means less often" to
         "In Settings you can turn on: Reward correct streaks.\n\n" +
@@ -165,10 +168,11 @@ private val helpSections: List<Pair<String, String>> = listOf(
     "17. Settings" to
         "Open the three dots on the first screen, then Settings (or tap the gear while studying). Everything can be switched on or off:\n\n" +
         "Cards per study set - 10, 20, 30, 50 or All.\n" +
-        "New cards per day - 10, 20, 30, 50 or Unlimited. How many brand-new cards can join your sets each day; due cards always come first.\n" +
-        "Repeat missed cards in the same set - missed cards come back until you get them right.\n" +
-        "Bring missed cards back in later sets - older missed cards mix into new sets (10%, 25% or 40%).\n" +
-        "Reward correct streaks - right several times in a row means longer waiting.\n" +
+        "Review missed cards between sets - after a set, missed cards get a separate review round until you answer them Good; the set's card count does not grow.\n" +
+        "Bring missed cards back in later sets - wrong cards appear at the back of later sets, after the new cards.\n" +
+        "Wrong cards at end of set - All (default) or a maximum number of wrong cards at the back of a later set.\n" +
+        "Wrong-card spacing - slash-separated waits after each correct check, e.g. 0/0/0 (default) or 1/2/4. Clears the card after one more check than the number of waits. Only Good on the first attempt in a set or review counts.\n" +
+        "Reminders & notification sound - master switch, built-in reminder tune and vibration. Set a reminder on wrong cards from the deck page or the end-of-set screen; the bell icon on Home opens your Reminders list (due now first, then upcoming).\n" +
         "Card turn animation - smooth fade, 3D flip, or none.\n" +
         "Reset all settings - puts everything back as it was.\n" +
         "How you answer - swipe or buttons.\n" +

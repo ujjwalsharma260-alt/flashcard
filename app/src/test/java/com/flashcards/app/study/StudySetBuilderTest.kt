@@ -5,17 +5,17 @@ import com.flashcards.app.study.fake.FakeClock
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertTrue
 import kotlin.test.assertFalse
 import kotlin.test.assertContains
 
 /**
  * Unit tests for [StudySetBuilderImpl] using fake DAOs and a controllable clock.
  *
- * No Room, no Android — everything runs on the JVM. Verifies the set-driven
- * study model: Set 1 is the first unintroduced cards; later sets mix the
- * eligible wrong-card share (rounded to nearest) with the next new cards;
- * after all cards are introduced sets contain only wrong cards.
+ * Verifies the set-driven study model: Set 1 is the first unintroduced cards;
+ * later sets put new cards first and eligible wrong cards at the back, up to
+ * the configured cap and the set size. Overflow wrong cards wait for the next
+ * set (longest-waiting first). After all cards are introduced sets contain
+ * only wrong cards.
  */
 class StudySetBuilderTest {
 
@@ -47,13 +47,13 @@ class StudySetBuilderTest {
     private fun settings(
         sessionSize: Int = 10,
         carryOver: Boolean = true,
-        carryPercent: Int = 25,
+        wrongCardCap: Int = 0,
         newPerDay: Int = 20
     ) = StudySettings(
         sessionSize = sessionSize,
         newPerDay = newPerDay,
         carryOver = carryOver,
-        carryPercent = carryPercent
+        wrongCardCap = wrongCardCap
     )
 
     private fun builderWith(
@@ -98,7 +98,7 @@ class StudySetBuilderTest {
     // ── Later set composition ───────────────────────────────────────
 
     @Test
-    fun set2UsesNearestRoundedWrongShareAndNextNewCards() = runTest {
+    fun set2PutsNextNewCardsFirstThenWrongCardsAtBack() = runTest {
         val dao = FakeCardDao()
         // First 10 cards already introduced; 3 of them are wrong and eligible.
         dao.saveCard(wrongCard(1, eligibleSet = 1))
@@ -106,28 +106,31 @@ class StudySetBuilderTest {
         dao.saveCard(wrongCard(3, eligibleSet = 1))
         for (i in 4L..10L) dao.saveCard(knownCard(i))
         for (i in 11L..40L) dao.saveCard(newCard(i))
-        val b = builderWith(dao, settings(sessionSize = 10, carryPercent = 25))
+        val b = builderWith(dao, settings(sessionSize = 10))
 
         val result = b.buildSet(1, 2)
 
-        // 25% of 10 = 2.5 -> rounds to 3 wrong slots; 7 new cards follow.
+        // Default cap is All: 3 wrong cards take the back slots, 7 new fill the front.
         assertEquals(10, result.cardIds.size)
-        assertEquals(listOf(1L, 2L, 3L), result.cardIds.take(3))
-        assertEquals((11L..17L).toList(), result.cardIds.drop(3))
+        assertEquals((11L..17L).toList(), result.cardIds.take(7))
+        assertEquals(listOf(1L, 2L, 3L), result.cardIds.drop(7))
         assertEquals(23, result.remainingNewAfterSet)
     }
 
     @Test
-    fun fortyPercentRoundsToFourWrongSlots() = runTest {
+    fun wrongCardCapLimitsWrongCardsAtBack() = runTest {
         val dao = FakeCardDao()
-        for (i in 1L..6L) dao.saveCard(wrongCard(i, eligibleSet = 1))
-        for (i in 11L..30L) dao.saveCard(newCard(i))
-        val b = builderWith(dao, settings(sessionSize = 10, carryPercent = 40))
+        for (i in 1L..3L) dao.saveCard(wrongCard(i, eligibleSet = 1))
+        for (i in 11L..40L) dao.saveCard(newCard(i))
+        val b = builderWith(dao, settings(sessionSize = 10, wrongCardCap = 2))
 
         val result = b.buildSet(1, 2)
 
-        assertEquals(4, result.cardIds.count { it in 1L..6L })
+        // At most 2 wrong cards at the back; 8 new cards fill the front.
         assertEquals(10, result.cardIds.size)
+        assertEquals((11L..18L).toList(), result.cardIds.take(8))
+        assertEquals(listOf(1L, 2L), result.cardIds.drop(8))
+        assertEquals(22, result.remainingNewAfterSet)
     }
 
     @Test
@@ -135,27 +138,43 @@ class StudySetBuilderTest {
         val dao = FakeCardDao()
         dao.saveCard(wrongCard(1, eligibleSet = 1))
         for (i in 11L..40L) dao.saveCard(newCard(i))
-        val b = builderWith(dao, settings(sessionSize = 10, carryPercent = 25))
+        val b = builderWith(dao, settings(sessionSize = 10))
 
         val result = b.buildSet(1, 2)
 
         assertEquals(10, result.cardIds.size)
-        assertEquals(1L, result.cardIds.first())
-        assertEquals((11L..19L).toList(), result.cardIds.drop(1))
+        assertEquals((11L..19L).toList(), result.cardIds.take(9))
+        assertEquals(1L, result.cardIds.last())
     }
 
     @Test
-    fun wrongPoolBiggerThanSlotsPicksLongestWaitingFirst() = runTest {
+    fun wrongCardsOverflowSetSizeWaitsForNextSet() = runTest {
         val dao = FakeCardDao()
-        // ids 1..12 all eligible; lower eligibleSet = waited longer.
-        for (i in 1L..12L) dao.saveCard(wrongCard(i, eligibleSet = i.toInt()))
-        for (i in 101L..140L) dao.saveCard(newCard(i))
-        val b = builderWith(dao, settings(sessionSize = 10, carryPercent = 25))
+        for (i in 1L..12L) dao.saveCard(wrongCard(i, eligibleSet = 1))
+        val b = builderWith(dao, settings(sessionSize = 10))
 
-        val result = b.buildSet(1, 20)
+        val result = b.buildSet(1, 2)
 
-        assertEquals(listOf(1L, 2L, 3L), result.cardIds.take(3))
+        assertContains(result.cardIds, 1L)
+        assertContains(result.cardIds, 10L)
+        assertFalse(result.cardIds.contains(11L))
+        assertFalse(result.cardIds.contains(12L))
         assertEquals(10, result.cardIds.size)
+        assertEquals(12, result.wrongPoolCount)
+    }
+
+    @Test
+    fun longestWaitingWrongCardsArePickedFirst() = runTest {
+        val dao = FakeCardDao()
+        dao.saveCard(wrongCard(1, eligibleSet = 3))
+        dao.saveCard(wrongCard(2, eligibleSet = 1))
+        dao.saveCard(wrongCard(3, eligibleSet = 2))
+        val b = builderWith(dao, settings(sessionSize = 2))
+
+        val result = b.buildSet(1, 3)
+
+        // Lower wrongEligibleSet = waited longer (2 since set 1, 3 since set 2).
+        assertEquals(listOf(2L, 3L), result.cardIds)
     }
 
     @Test
@@ -163,26 +182,26 @@ class StudySetBuilderTest {
         val dao = FakeCardDao()
         dao.saveCard(wrongCard(1, eligibleSet = 5))
         for (i in 11L..30L) dao.saveCard(newCard(i))
-        val b = builderWith(dao, settings(sessionSize = 10, carryPercent = 25))
+        val b = builderWith(dao, settings(sessionSize = 10))
 
         val result = b.buildSet(1, 2)
 
         assertFalse(result.cardIds.contains(1L))
-        assertEquals(10, result.cardIds.size)
+        assertEquals((11L..20L).toList(), result.cardIds)
     }
 
     @Test
     fun whenNoNewCardsRemainSetContainsOnlyWrongCards() = runTest {
         val dao = FakeCardDao()
         for (i in 1L..12L) dao.saveCard(wrongCard(i, eligibleSet = 1))
-        val b = builderWith(dao, settings(sessionSize = 10, carryPercent = 25))
+        val b = builderWith(dao, settings(sessionSize = 10))
 
         val result = b.buildSet(1, 3)
 
-        assertTrue(result.allIntroduced)
+        assertEquals(true, result.allIntroduced)
         assertEquals(10, result.cardIds.size)
         assertEquals(12, result.wrongPoolCount)
-        assertTrue(result.cardIds.all { it in 1L..12L })
+        assertEquals((1L..10L).toList(), result.cardIds)
     }
 
     @Test
@@ -190,12 +209,24 @@ class StudySetBuilderTest {
         val dao = FakeCardDao()
         dao.saveCard(wrongCard(1, eligibleSet = 1))
         for (i in 11L..40L) dao.saveCard(newCard(i))
-        val b = builderWith(dao, settings(sessionSize = 10, carryOver = false, carryPercent = 25))
+        val b = builderWith(dao, settings(sessionSize = 10, carryOver = false))
 
         val result = b.buildSet(1, 2)
 
         assertFalse(result.cardIds.contains(1L))
         assertEquals((11L..20L).toList(), result.cardIds)
+    }
+
+    @Test
+    fun carryOverOffShowsOnlyWrongCardsOnceNoNewCardsRemain() = runTest {
+        val dao = FakeCardDao()
+        dao.saveCard(wrongCard(1, eligibleSet = 1))
+        val b = builderWith(dao, settings(sessionSize = 10, carryOver = false))
+
+        val result = b.buildSet(1, 2)
+
+        assertEquals(true, result.allIntroduced)
+        assertEquals(listOf(1L), result.cardIds)
     }
 
     @Test

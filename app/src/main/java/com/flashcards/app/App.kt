@@ -61,7 +61,8 @@ sealed class Screen {
     object PackageImport : Screen()
     object Kolb : Screen()
     data class KolbEdit(val id: Long, val followOf: Long = 0L) : Screen()
-    data class Reminder(val deckId: Long, val cardIds: List<Long>) : Screen()
+    data class Reminder(val deckId: Long, val cardIds: List<Long>, val at: Long = 0L) : Screen()
+    object Reminders : Screen()
 }
 
 data class EItem(val type: String, val data: String)
@@ -130,7 +131,7 @@ fun AppRoot(
     LaunchedEffect(reminderTarget) {
         val target = reminderTarget
         if (target != null) {
-            stack.add(Screen.Reminder(target.deckId, target.cardIds))
+            stack.add(Screen.Reminder(target.deckId, target.cardIds, target.at))
             onReminderConsumed()
         }
     }
@@ -156,7 +157,9 @@ fun AppRoot(
                 { stack.add(Screen.Settings) },
                 { stack.add(Screen.Help) },
                 { stack.add(Screen.Kolb) },
-                { stack.add(Screen.PackageImport) }
+                { stack.add(Screen.PackageImport) },
+                { stack.add(Screen.Reminders) },
+                { deckId, ids, at -> stack.add(Screen.Reminder(deckId, ids, at)) }
             )
             is Screen.DeckS -> DeckScreen(
                 db, cur.id, cur.q, { pop() },
@@ -175,12 +178,18 @@ fun AppRoot(
                 db, cur.deckId, 6, ResumeBehavior.Ask,
                 { pop(); stack.add(Screen.DeckS(cur.deckId)) },
                 { pop() },
-                reminderIds = cur.cardIds
+                reminderIds = cur.cardIds,
+                reminderAt = cur.at
             )
             is Screen.Import -> ImportScreen(db, cur.deckId, cur.text) { pop() }
             is Screen.PackageImport -> PackageImportScreen(db) { pop() }
             is Screen.Settings -> SettingsScreen { pop() }
             is Screen.Help -> HelpScreen { pop() }
+            is Screen.Reminders -> RemindersScreen(
+                db,
+                back = { pop() },
+                onStudy = { deckId, ids, at -> stack.add(Screen.Reminder(deckId, ids, at)) }
+            )
             is Screen.Kolb -> KolbListScreen(
                 { pop() },
                 { id -> stack.add(Screen.KolbEdit(id, 0L)) },

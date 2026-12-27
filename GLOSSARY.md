@@ -8,8 +8,9 @@ A collection of cards belonging to one subject. Progress through a deck in norma
 ## Study set
 A batch of cards studied together (size set by "Cards per study set", e.g. 10).
 - Set 1 = the first unintroduced cards of the deck in deck order.
-- Later sets mix unintroduced cards with a share of wrong cards.
-- "Next set" starts the next batch after the current set is complete.
+- Later sets place unintroduced cards first, then eligible wrong cards at the back (see **Wrong cards at end of set**). The set size does not grow when mistakes are made.
+- "Next set" starts the next batch after the current set (and its review round, if any) is complete.
+- A wrong card from the set is reviewed in the separate **Between-set review** before the next set begins.
 
 ## Set-driven study
 Normal Study mode. Cards advance through sets rather than by calendar due dates; there is no daily cap on new cards. Special study modes (Bookmarked, Favorites, Weak, Missed Today, Quick Read) are outside this concept and keep their own purpose.
@@ -18,37 +19,42 @@ Normal Study mode. Cards advance through sets rather than by calendar due dates;
 A card in the deck that has not yet appeared in normal Study. Unintroduced cards are taken in deck order.
 
 ## Wrong card
-A card answered **Again** (swipe Down) in normal Study. A wrong card repeats in the same set (see **same-set retry**) and joins the deck's **wrong pool**.
+A card answered **Again** (swipe Down) in normal Study. A wrong card repeats in the between-set review (see **between-set review**) and joins the deck's **wrong pool**.
 
 ## Wrong pool
 All wrong cards of a deck that have not been cleared yet. Persists across sets and app restarts.
 
-## Same-set retry
-After the first pass of a set, the cards answered Again during that set appear again at the end of the set, repeating until each is answered **Good**. Retry successes do not count toward clearing the card.
+## Between-set review
+A separate review round shown automatically after the first pass of a study set and before the next set (when "Review missed cards between sets" is ON). It contains only the cards answered **Again** during that set's first pass and is not part of the set's card count (the set stays at its configured size, e.g. 10).
+- Cards answered **Again** during the review repeat within the review until answered **Good**.
+- Only **Good on the first attempt in the review** counts as a **Correct check**; a Good after an Again in the same review adds no check.
+- When all review cards have been answered Good, the Set complete screen appears with "Next set". If no cards were missed (or the setting is OFF), Set complete appears directly.
 
-## Wrong-card share (carry-over percentage)
-Configurable share of a set's card slots reserved for eligible wrong cards: 10%, 25%, 40%, or Off (0%), rounded to the nearest whole card (e.g. 25% of 10 = 3).
-- If fewer wrong cards are eligible than slots, the remaining slots are filled with unintroduced cards.
-- If more wrong cards are eligible than slots, the cards that have waited longest are picked first.
-- When no unintroduced cards remain, a set contains only wrong cards.
+## Wrong cards at end of set
+A setting controlling how many eligible wrong cards may take the back slots of a set: **All** (default) or a maximum number.
+- Unintroduced cards are always placed first.
+- Eligible wrong cards fill the remaining slots at the back, up to the setting and the set size.
+- If more wrong cards are eligible than fit, the ones that have waited longest are picked first; the rest wait for the next set.
+- When no unintroduced cards remain, a set contains only wrong cards. With "Bring missed cards back in later sets" OFF, wrong cards wait until all new cards have been introduced.
 
 ## Correct check
-Answering an eligible wrong card **Good on its first attempt** when it appears in a later set. Same-set retries do not count as correct checks.
+Answering an eligible wrong card **Good on its first attempt** in a later set or in the between-set review. A later Good after answering Again in the same review does not count.
 
-## Wrong-card interval
-How many sets a wrong card sits out before it is eligible again.
-- A newly wrong card is eligible in the next set.
-- After each correct check it sits out an increasing number of sets: 1 set, then 2 sets, then 4 sets.
-- Any miss (Again) resets the card's correct-check count to zero and makes it eligible again in the next set.
+## Wrong-card spacing
+How many sets a wrong card sits out before it is eligible again, set by the editable **Wrong-card spacing** field.
+- The field is slash-separated numbers (1–4 waits, each 0–99), e.g. `0/0/0` (default), `1/2/4`, `1/3/9`, or `1/2/3/5`.
+- Each number is how many sets to skip after that correct check. Default `0/0/0` means checks 1–3 wait 0 sets (the card appears in every consecutive set) and check 4 clears it. `1/2/4` means after check 1 wait 1 set, after check 2 wait 2 sets, after check 3 wait 4 sets, and check 4 clears it.
+- Empty or invalid input falls back to `0/0/0`.
+- A newly wrong card is eligible in the next set. Any miss (Again) resets the correct-check count to zero and makes the card eligible again in the next set.
 
 ## Clearing a wrong card
-A wrong card leaves the wrong pool after a configured number of consecutive correct checks (default **4**; choices 2–5). Any miss resets the count. This replaces the old "Reward correct streaks (×1.5)" setting.
+A wrong card leaves the wrong pool after completing the configured number of consecutive correct checks (the number of spacing waits + 1; default 4). Any miss resets the count. Only a **Correct check** counts. The editable **Wrong-card spacing** field replaces the old "Clear wrong cards after" (2–5) choice.
 
 ## Deck complete
 All cards in the deck have been introduced and the wrong pool is empty. When all cards have been introduced but wrong cards remain, the app says so in-app and remaining sets contain only wrong cards (no new cards).
 
 ## Reminder
-A user-set date and time attached to one or more wrong cards. At that moment the phone shows a local notification (works offline; notification permission needed on Android 13+); tapping it opens those cards to study. A card with a pending reminder still appears normally in sets; the reminder is an extra alarm.
+A user-set date and time attached to one or more wrong cards. At that moment the phone shows a local notification in the pull-down shade (works offline; notification permission needed on Android 13+ and requested when setting a reminder); tapping it opens those cards to study. Reminders also appear inside the app on Home and in the Reminders screen (Due now first, then Upcoming), where tapping a reminder opens its cards early. While a reminder is due/active, Home shows a persistent in-app reminder banner, and the launcher icon shows a notification dot while the reminder notification is active. An active reminder stays until all its cards are studied or it is dismissed (which also cancels its notification/dot). A card with a pending reminder still appears normally in sets; the reminder is an extra alarm. Pending alarms are restored after reboot.
 
 ## Reminder sound (notification tune)
 One global built-in tune (same on every phone) chosen in the app's notification settings, with a preview button and a vibration toggle. Applies to all reminders.

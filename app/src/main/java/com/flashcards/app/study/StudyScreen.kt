@@ -59,6 +59,7 @@ import com.flashcards.app.ReminderScheduler
 import com.flashcards.app.ZoomDialog
 import com.flashcards.app.audioFile
 import com.flashcards.app.pickReminderDateTime
+import com.flashcards.app.rememberNotificationPermission
 import com.flashcards.app.toast
 import kotlin.coroutines.resume
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -95,7 +96,8 @@ fun StudyScreen(
     resumeBehavior: ResumeBehavior = ResumeBehavior.Ask,
     openDeck: () -> Unit,
     back: () -> Unit,
-    reminderIds: List<Long> = emptyList()
+    reminderIds: List<Long> = emptyList(),
+    reminderAt: Long = 0L
 ) {
     val ctx = LocalContext.current
     val dens = LocalDensity.current
@@ -139,6 +141,7 @@ fun StudyScreen(
     )
 
     val controller = remember { StudyModule.create(db, ctx) }
+    val requestNotificationPermission = rememberNotificationPermission()
     var handle by remember { mutableStateOf<SessionHandle?>(null) }
     val state by (handle?.state ?: emptyFlow<SessionState>()).collectAsState(SessionState(card = null))
 
@@ -245,6 +248,15 @@ fun StudyScreen(
         if (state.isComplete) {
             // Session finished: clear resume state
             scope.launch { handle?.finish() }
+        }
+    }
+
+    // Finishing a reminder study session clears its active reminder entry.
+    LaunchedEffect(state.isComplete, studyMode) {
+        if (studyMode == StudyMode.Reminder && state.isComplete && (reminderIds.isNotEmpty() || reminderAt > 0L)) {
+            try {
+                ReminderScheduler.dismissReminder(ctx, db, deckId, reminderIds, reminderAt)
+            } catch (e: Exception) { }
         }
     }
 
@@ -493,12 +505,14 @@ fun StudyScreen(
     fun setReminderFor(ids: List<Long>) {
         if (ids.isEmpty()) return
         pickReminderDateTime(ctx) { at ->
-            scope.launch {
-                try {
-                    ReminderScheduler.setReminder(ctx, db, deckId, ids, at)
-                    toast(ctx, "Reminder set")
-                } catch (e: Exception) {
-                    toast(ctx, "Could not set reminder")
+            requestNotificationPermission {
+                scope.launch {
+                    try {
+                        ReminderScheduler.setReminder(ctx, db, deckId, ids, at)
+                        toast(ctx, "Reminder set")
+                    } catch (e: Exception) {
+                        toast(ctx, "Could not set reminder")
+                    }
                 }
             }
         }
@@ -515,7 +529,7 @@ fun StudyScreen(
         4 -> "Missed today"
         5 -> "Quick read"
         6 -> "Revision reminder"
-        else -> ""
+        else -> if (state.phase == SessionPhase.Review) "Review missed · ${state.position + 1} of ${max(state.total, 1)}" else ""
     }
 
     val totalNonZero = max(total, 1)

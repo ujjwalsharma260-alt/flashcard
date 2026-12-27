@@ -137,6 +137,7 @@ interface AppDao {
     @Query("UPDATE Flashcard SET reminderAt=:at WHERE id IN (:ids)") suspend fun setReminder(ids: List<Long>, at: Long)
     @Query("UPDATE Flashcard SET reminderAt=0 WHERE id IN (:ids)") suspend fun clearReminder(ids: List<Long>)
     @Query("SELECT * FROM Flashcard WHERE deckId=:deck AND reminderAt=:at AND reminderAt>0") suspend fun cardsWithReminderAt(deck: Long, at: Long): List<Flashcard>
+    @Query("SELECT * FROM Flashcard WHERE reminderAt>0 ORDER BY reminderAt") suspend fun allReminderCards(): List<Flashcard>
     @Query("SELECT * FROM Flashcard WHERE reminderAt>:after ORDER BY reminderAt") suspend fun futureReminders(after: Long): List<Flashcard>
     @Query("SELECT * FROM Deck WHERE id=:id") suspend fun deck(id: Long): Deck?
     @Query("UPDATE Flashcard SET deckId=:deck WHERE id IN (:ids)") suspend fun setDeck(ids: List<Long>, deck: Long)

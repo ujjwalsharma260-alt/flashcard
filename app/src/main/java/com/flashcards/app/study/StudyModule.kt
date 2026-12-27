@@ -44,10 +44,10 @@ object StudyModule {
             sessionSize = com.flashcards.app.AppSettings.sessionSize,
             newPerDay = com.flashcards.app.AppSettings.newPerDay,
             carryOver = com.flashcards.app.AppSettings.carryOver,
-            carryPercent = com.flashcards.app.AppSettings.carryPercent,
-            clearChecks = com.flashcards.app.AppSettings.clearChecks,
-            streakN = com.flashcards.app.AppSettings.clearChecks,
-            retryMissed = com.flashcards.app.AppSettings.retryMissed
+            wrongCardCap = com.flashcards.app.AppSettings.wrongCardCap,
+            wrongCardSpacing = com.flashcards.app.AppSettings.wrongCardSpacing,
+            streakN = com.flashcards.app.AppSettings.streakN,
+            reviewMissed = com.flashcards.app.AppSettings.reviewMissed
         )
     }
 }
