@@ -1,164 +1,174 @@
-# AI_CONTEXT.md - handoff guide for the Flashcards Android app
+# AI Context — Flashcard app
 
-Read this whole file before changing anything. It tells you what the app is, how it is built, how the user works, and the mistakes to avoid.
+This file is the **session context** for any AI agent working on the Flashcard app repo.
+Read it first. It summarizes what was built, how to build/release the APK through GitHub
+(CI) without installing anything locally, and how the codebase is organized.
 
----
+## 1. Project overview (in one paragraph)
 
-## 0. READ FIRST: how the user works (very important)
+Flashcard app: an Android study app written in Kotlin + Jetpack Compose with Room persistence.
+Users study decks in set-driven mode: a fixed-size set of cards per round, wrong cards are
+reviewed in a separate between-set review round, wrong cards re-enter sets at the back with
+configurable spacing/clearing, and reminders notify users to study specific cards. Cards can be
+imported/exported as ZIP packages with media, and study pictures support long-press-to-zoom.
 
-- The user is a **complete beginner**. No coding or GitHub experience. They **cannot run commands, install Android Studio, or read stack traces**.
-- Explain steps simply, one at a time, say exactly what to click.
-- **Always give WHOLE replacement files**, never "change line 42" snippets. Name the exact file path. If several files change, list them all.
-- The user builds only through **GitHub Actions**:
-  1. Pastes/replaces files in `Documents\GitHub\flashcard` (a clone of the repo) on Windows.
-  2. GitHub Desktop: Summary -> "Commit to main" -> "Push origin".
-  3. Repo -> Actions tab -> wait ~5 min for the green tick.
-  4. Downloads artifact `flashcards-apk` (contains `debug/app-debug.apk` and `release/app-release.apk`), installs `app-release.apk` over the old app (same signing key, so data is kept).
-  5. If the run shows a red cross: user opens run -> `build` -> failed step and sends a screenshot of the red `e: file:///...` lines. **Fix exactly those errors** with whole replacement files.
-- **No AI has ever been able to compile or run this app.** Every change is untested until the user builds it. Keep each change small, double-check imports and syntax, and expect the user to report build errors. Never claim something "works" - say it "should work" and list how to test it.
-- Keep changes **small and focused**. Do not rewrite or reformat files you were not asked to change.
-- Before risky changes tell the user to use menu -> **Export backup** first.
+## 2. How to build the APK through GitHub (no local install)
 
-## 1. Project overview
+**Do NOT install the Android SDK, Android Studio, or anything else on the local machine.**
+The local laptop has JDK 21 + Gradle 8.10.2 but no Android SDK, so `gradle test`/`assembleDebug`
+fail locally with `SDK location not found`. CI is the build and test runner.
 
-A lightweight, offline, Anki-like Android flashcard app for students (physics, chemistry, biology, maths). Cards have **up to 5 faces**; each face holds any mix of **text, LaTeX (KaTeX, offline), images, voice recordings, handwriting (stylus ink)**. Cards are studied face by face with swipe gestures and spaced repetition. Import/export via **TSV** (designed for AI-generated cards pasted from the clipboard) and ZIP backups (Drive/OneDrive via the Android file picker).
+### The CI pipeline (`.github/workflows/build.yml`)
 
-- Package / applicationId: `com.flashcards.app`
-- Repo: `https://github.com/ujjwalsharma260-alt/flashcard` (public)
-- minSdk 26, compileSdk/targetSdk 34
-- Stack: Kotlin 1.9.24, Jetpack Compose (BOM 2024.06.00, compiler extension 1.5.14, **material3 1.2.1**), Room 2.6.1 + KSP 1.9.24-1.0.20, AGP 8.5.2, Gradle 8.7 (installed by the workflow, there is no gradle wrapper), JDK 17. KaTeX bundled in `app/src/main/assets/katex/` and shown in a WebView. `androidx.exifinterface` for photo rotation. Icons: **`material-icons-core` only** (no extended icons: no Mic, no Bookmark, no StarBorder, no Undo icons - use emoji/text instead).
-- Build: GitHub Actions `.github/workflows/build.yml` runs `gradle assembleDebug` then `gradle assembleRelease` (release step has `continue-on-error`). Release uses R8 (minify + shrink resources) and is signed with the **committed fixed key `app/debug.keystore`** (password `android`, alias `androiddebugkey`) so updates install over old versions.
-- Last known status: **builds green** (GitHub run "Update Browse.kt"). It contains the swipe study screen, themes, resume, Help search, deck-tile changes and the ink preview fix. The only manual fix after the AI wrote it was a missing `import androidx.compose.ui.Alignment` in Browse.kt (already included here). The user numbers their GitHub commits differently from the AI's zip names; ignore the numbers. The code in this file is exactly what is in the repo.
+Triggered on every `push` to `main` and on `workflow_dispatch`. It runs on `ubuntu-latest`:
 
-## 2. Architecture
+1. `actions/checkout@v4` — clones the repo.
+2. `make_ai_bundle.sh` — builds `AI_FULL_CONTEXT.md` from `AI_CONTEXT.md` + all source.
+3. `actions/setup-java@v4` — Temurin JDK 17.
+4. `gradle/actions/setup-gradle@v3` — Gradle 8.7, caches dependencies.
+5. `gradle test --no-daemon` — runs unit tests (retries once on failure).
+6. `gradle assembleDebug --no-daemon` — builds the **debug APK**.
+7. `gradle assembleRelease --no-daemon` — builds the release APK (`continue-on-error: true`).
+8. `actions/upload-artifact@v4` — uploads:
+   - `flashcards-apk`: all `app/build/outputs/apk/*/*.apk` (debug + release)
+   - `ai-context`: `AI_FULL_CONTEXT.md` (always)
+   - `test-output-log`: `test-output.log` (on failure)
 
-**Navigation.** No navigation library. `AppRoot` (App.kt) keeps `stack = mutableStateListOf<Screen>(Screen.Home)`; `sealed class Screen` = `Home, DeckS(id, q), Edit(deckId, cardId, ink), Review(deckId, mode), Import(deckId, text), Settings, Help`. Only the top screen is composed. `rememberSaveableStateHolder` + `SaveableStateProvider` keeps `rememberSaveable` state (search text, lazy-list scroll) of screens below the top; `pop()` removes that state. System back = `BackHandler` -> `pop()`.
+### How to get the APK
 
-Flow: **Home** (decks; tap = start studying; long-press / 3 dots = browse, rename, delete; search; shortcuts; menu with Settings/Help/TSV/backup) -> **Review** (study) or **DeckS** (card browser, `id = 0` means "all cards") -> **Edit** (card editor, also handwriting dialog) / **Import** (TSV preview) / **Settings** / **Help**.
+1. Commit and push your changes to `main` (or fork and push to your branch).
+2. Go to the GitHub repo → **Actions** → **Build APK** → latest run.
+3. Download the **flashcards-apk** artifact (contains the `.apk` files).
+4. On failure, download **test-output-log** and check `::error` annotations.
 
-**State.** Plain Compose state (`remember`, `mutableStateOf`) inside screens. Room `Flow`s collected with `collectAsState`. Global user options live in `object AppSettings` (Settings.kt, `mutableStateOf` fields persisted in SharedPreferences `"settings"`, theme in `"p"`). Other prefs: `"drafts"` (editor autosave), `"resume"` (study progress + remembered choice per deck). No ViewModels, no DI. The DB is a singleton: `Db.get(context)`, DAO via `db.dao()`.
+### Local verification (no Android SDK)
 
-**Database (Room, version 4, `exportSchema=false`, migrations 1->2, 2->3, 3->4 in Data.kt).**
+You can still sanity-check the pure-Kotlin study engine locally with `kotlinc` (already cached
+in `C:\Users\HP\AppData\Local\Temp\opencode\kotlinc\kotlinc\bin\kotlinc.bat`) plus the stub test
+harness under `C:\Users\HP\AppData\Local\Temp\opencode\ktstub`. Do **not** add files there to the
+repo; they are scratch only. The real test command is `gradle test`, which runs in CI.
 
-| Table | Columns |
-|---|---|
-| `Deck` | `id` PK auto, `name` |
-| `Flashcard` | `id` PK auto, `deckId`, `tags` (space separated, each starts with `#`), `due` (ms), `interval` (days, Double), `ease` (Double, 2.5), `reps`, `lapses`, `lastReview` (ms), `state` (0 New, 1 Learning, 2 Review, 3 Relearning), `step`, `fav` (0/1), `suspended` (0/1), `created` (ms), `bookmark` (0/1), `streak`, `misses`. Indexes: `deckId`, `due`. |
-| `Item` | `id` PK auto, `cardId`, `face` (0-based), `pos` (order inside the face), `type`, `data`. Index `cardId`. |
-| `ReviewLog` | `id` PK auto, `cardId`, `time` (ms), `rating` (0 Again, 1 Hard, 2 Good, 3 Easy), `interval` |
+## 3. Architecture & module map
 
-`Item.type` values: `TEXT` (raw text, may contain LaTeX), `LATEX` (formula only; shown wrapped in `$$`), `IMAGE` (data = file name in `filesDir/images/`), `AUDIO` (data = file name in `filesDir/audio/`, .m4a), `INK` (data = compact stroke text, see Ink.kt: `i1,W,H|color,width,x,y,p,x,y,p...|...`, coordinates x10, pressure x100). New content types can be added without schema change.
+All production code lives under `app/src/main/java/com/flashcards/app/`.
 
-**Adding a DB column (follow exactly):** add the field to the entity with `@ColumnInfo(defaultValue = "0")` (or matching default); bump `version`; add `Migration(n, n+1)` with `ALTER TABLE ... ADD COLUMN ... NOT NULL DEFAULT ...`; register it in `addMigrations(...)`; include the field in `Backup.export`/`restore` JSON (use `optInt(..., default)` so old backups load); update any raw SQL (`CardSearch.BASE`) and POJOs (`CardRow`) that need it. Never use destructive migration - it would wipe the user's cards.
+### Study module (`.../study/`)
 
-**Study logic.**
-- `Session.build` (Session.kt) builds one "set" of card ids. Modes: 0 due+new, 1 bookmarked, 2 favorites, 3 weak, 4 missed today. Set size from `AppSettings.sessionSize` (0 = all). Optional carry-over mixes e.g. 25% older "weak" cards (`misses>0 AND streak<N`) into each set.
-- `Scheduler` (Data.kt): SM-2 style per-card `ease`; New -> Learning (1 min, 10 min steps) -> Review; failed Review -> Relearning (10 min). Optional streak bonus multiplies the interval after N correct answers in a row. `Scheduler.statsOnly` is used when a card is studied outside its schedule (e.g. bookmarked session) - it only updates streak/misses.
-- `Review.kt`: black study screen. Order list + `answered` index set + `pos` pointer; wrong cards are appended to the end (if `retryMissed`). Swipe up = Good (rating 2), down = Again (0), right = next card, left = go back / undo last answer (restores the card row and deletes the ReviewLog row). Setting `ratingStyle=1` shows Again/Hard/Good/Easy buttons instead. Next 3 cards are prefetched into a cache so the WebView is never destroyed between cards. Progress is saved after each action (`Resume`); on re-entry the user is asked to continue or start over (choice can be remembered per deck).
-- Card layout while studying: rounded black card, text centered (done in the WebView CSS). Animations only change `graphicsLayer` properties (translation, rotation, alpha).
+| File | Role |
+|------|------|
+| `SessionHandle.kt` | Remote handle interface + `SessionState` + `SessionPhase` (Set / Review) |
+| `StudyController.kt` | Controller port interface + `StudySnapshot` |
+| `StudyControllerImpl.kt` | Production implementation: set-driven review phase, first-attempt tracking, streak/spacing/clear logic, persistence |
+| `StudySetBuilder.kt` | Study set builder interface |
+| `StudySetBuilderImpl.kt` | Production builder: new cards first, wrong cards at back, cap, longest-waiting first, carry-over |
+| `StudyConfig.kt` | Session configuration + `StudyMode`/`ResumeBehavior` enums |
+| `StudySettings.kt` | App-wide study settings: `wrongCardCap`, `wrongCardSpacing`, `reviewMissed`, parser/describer |
+| `StudyScreen.kt` | Compose study screen UI |
+| `CardDao.kt` | Card persistence interface + `Card` domain model |
+| `Scheduler.kt` | SM-2 scheduler interface + `Rating`/`ScheduledCard` |
+| `StudyProgress.kt` | Persisted deck/session progress (JSON) |
+| `StudyModule.kt` | Dependency wiring, `StudySettings` extraction |
 
-**Search language** (`CardSearch` in Search.kt, compiles to SQL for a `@RawQuery`): words search faces/LaTeX/tags/deck name; operators `tag:x deck:x has:image has:audio has:formula has:ink faces:3 faces:3+ favorite bookmarked suspended due overdue state:new|learning|review|relearning added:today|yesterday|7d|30d`. All terms are ANDed. Add new operators in `CardSearch.build`.
+### Study module Room adapter (`.../study/adapter/`)
 
-**TSV** (Tsv.kt, ImportScreen.kt): tab separated, quoted fields allowed, header row auto-detected, 2-5 columns -> faces, rows with <2 columns or >5 are reported as problems and skipped, empty cells dropped. A cell that is entirely `$$...$$` becomes a `LATEX` item, everything else a `TEXT` item kept exactly. Export writes text and formulas only (no media).
+- `CardDaoImpl.kt` — Room-backed `CardDao`
+- `StudyProgressDaoImpl.kt` — persists review state (`DeckProgress` JSON fields)
+- `ResumeDaoImpl.kt`, `MediaDaoImpl.kt`, `KolbDaoImpl.kt`, `ClockImpl.kt`
 
-**Backup** (Backup.kt): ZIP with `backup.json` (decks, cards incl. scheduling fields, items) + `audio/` + `images/`. Restore **adds** decks as new decks and never deletes. ReviewLog history is NOT in the backup yet.
+### App shell (`.../app/`)
 
-**Formulas / text rendering** (FaceView.kt + `assets/katex/shell.js`): one WebView per FaceView, the HTML shell is loaded once and each face is pushed with `evaluateJavascript("setContent(...)")`. KaTeX auto-render delimiters: `$$..$$`, `$..$`, `\(..\)`, `\[..\]`, `\begin{equation|align|gather}`. Text without delimiters that looks like raw LaTeX (has a `\command` and at most one long word) is rendered as a display formula. Raw text is HTML-escaped; newlines kept with CSS `white-space: pre-wrap`.
+| File | Role |
+|------|------|
+| `App.kt` | Compose app, `Screen` routes incl. `Screen.Reminder`/`Screen.Reminders`, threads reminder `at` |
+| `Browse.kt` | deck options menu, study entry points, Home bell/banner/reminder actions, passes `at` |
+| `ReminderScreen.kt` | Reminders screen: Due now then Upcoming; tapping opens cards immediately |
+| `Reminders.kt` | `ReminderTarget` with `at`; posted-marker tracking; `dismissReminder` with explicit `at`; `syncDueNotifications`; boot receiver; app-owned icon; badge config |
+| `NotificationPermission.kt` | runtime notification permission request when setting a reminder |
+| `MainActivity.kt` | notification intent handling, `EXTRA_AT`, resume sync via `syncDueNotifications` |
+| `Data.kt` | Room `AppDao` queries incl. `allReminderCards()` |
+| `Settings.kt` | settings UI + persistence: spacing text field, wrong-card cap (All/1–10), review toggle, carry-over toggle |
+| `Help.kt` | help sections for between-set review, wrong cards at back/cap, spacing, reminders |
+| `Resume.kt` | `SavedSession`, `Resume` object, load/save/clear |
+| `Backup.kt`, `CardPackage.kt`, `CardPackageStore.kt`, `PackageImportScreen.kt`, `ImportScreen.kt` | ZIP backup and card-package import/export with media |
+| `Search.kt`, `Bulk.kt`, `Draft.kt`, `Ink.kt`, `Audio.kt`, `Media.kt`, `Tsv.kt`, `Csv.kt`, `kolb.kt`, `FaceView.kt`, `Theme.kt` | supporting features |
 
-**Handwriting** (Ink.kt): vector strokes, smoothing = low-pass filter + quadratic Bezier through midpoints, pressure-based width, partial eraser, undo/redo, palm rejection, full-screen dialog. A new page takes the aspect ratio of the writing area. Two stacked Canvases: finished strokes (own graphics layer) and live stroke. `InkView` always scales to fit and clips (never draws outside its box).
+### Test fakes (`.../study/fake/`)
 
-**Themes** (Theme.kt): `AppSettings.theme` 0 System, 1 Light, 2-6 = Charcoal, Slate, Sand, Forest, Plum (muted dark palettes built with `darkColorScheme` using only classic parameters). Use `cardC()` for Card colors. The Review screen always uses `darkPalette(0)`.
+`FakeCardDao`, `FakeResumeDao`, `FakeScheduler`, `FakeClock`, `FakeProgressDao`, `FakeMediaDao`,
+`FakeKolbDao`, `FakeStudySetBuilder` (real builder with fakes), `StubStudySetBuilder` (fixed ids).
 
-## 3. File map (`app/src/main/java/com/flashcards/app/`)
+### Test files (`.../study/`)
 
-| File | Purpose |
-|---|---|
-| `MainActivity.kt` | Entry point; loads `AppSettings`, requests the highest refresh rate, picks the theme, shows `AppRoot` |
-| `App.kt` | `Screen`, `AppRoot` navigation, helpers (`toast`, clipboard, `normTags`, `BackIcon`, `EItem`), and the **card editor** (`EditorScreen`) |
-| `Browse.kt` | `HomeScreen` (deck tiles), `DeckScreen` (card browser: search, chips, multi-select, study panel), `CardRowItem` |
-| `Review.kt` | Study screen (swipes, animations, resume), `Resume`, `SavedSession` |
-| `Session.kt` | Builds a study set; `startOfTodayMs()` |
-| `Data.kt` | Room entities, DAO, migrations, database, `Scheduler` |
-| `Search.kt` | Search language -> SQL |
-| `Bulk.kt` | Bulk card operations (favorite, bookmark, suspend, tags, move, delete, duplicate, merge decks) |
-| `Tsv.kt`, `ImportScreen.kt` | TSV parser/exporter and the import preview screen |
-| `Backup.kt` | ZIP backup / restore |
-| `Media.kt` | Image saving (resize/rotate/JPEG), clipboard image, `ImageThumb`, `ZoomDialog` |
-| `Audio.kt` | Recorder, Player, `AudioItem` (editor), `AudioPlayButton` (study) |
-| `Ink.kt` | Handwriting model, smoothing, eraser, `InkView`, `InkEditorDialog` |
-| `FaceView.kt` | KaTeX WebView renderer |
-| `Draft.kt` | Editor autosave drafts |
-| `Settings.kt` | `AppSettings` + `SettingsContent` / `SettingsScreen` |
-| `Help.kt` | In-app help (18 simple sections) with live search + highlight |
-| `Theme.kt` | Theme names, five dark palettes, `cardC()` |
+- `SetDrivenStudyTest.kt` — review round, first-attempt-only checks, retry Good no-check/reset, slash spacing/clearing, cap/overflow, review resume/persistence
+- `StudySetBuilderTest.kt` — builder: new-first/wrong-back/cap/carry-over
+- `WrongCardSpacingTest.kt` — spacing parser tests
+- `StudyControllerTest.kt` — controller unit tests (position, resume, bookmark, rate, flip, preview)
+- `FacesTest.kt`, `CardPackageTest.kt`
 
-Other: `app/build.gradle.kts`, `build.gradle.kts`, `settings.gradle.kts`, `gradle.properties`, `AndroidManifest.xml` (only permission: `RECORD_AUDIO`), `app/src/main/assets/katex/` (KaTeX + `shell.js`), `app/debug.keystore`, `.github/workflows/build.yml`.
+### Build files
 
-## 4. How to do common changes
+- `build.gradle.kts` — root plugins (AGP 8.5.2, Kotlin 1.9.24, KSP 1.9.24-1.0.20)
+- `app/build.gradle.kts` — app config: compileSdk 34, minSdk 26, targetSdk 34, Compose, Room, KSP, test deps (JUnit 4.13.2, kotlin-test, coroutines-test 1.8.0)
+- `settings.gradle.kts` — repositories + `:app` module
+- `gradle.properties` — memory capped for 8 GB laptop (`-Xmx1024m`, daemon off, parallel off, workers=1)
+- `app/src/main/AndroidManifest.xml` — boot receiver + permissions for reminders
+- `app/src/main/res/drawable/ic_stat_flashcards.xml` — app-owned notification small icon
 
-- **New screen:** add an object/data class to `sealed class Screen`, a branch in `AppRoot`'s `when`, a `@Composable fun XScreen(...)`, and a way to open it (`stack.add(Screen.X)`).
-- **New setting:** add a `mutableStateOf` field in `AppSettings`, load it in `init`, write it in `save`, reset it in `reset`, add a control in `SettingsContent` (`Section` + `Choices`/`OnOff`), and mention it in the Help text.
-- **New theme style (tokens):** themes are data in `Theme.kt` — `SurfaceSpec` (fill, border, corner, shadow, blur, innerLight) + `AppThemeSpec` + `themeSpec()`, provided once via `LocalTheme` in `MainActivity`. `buildScheme()` now fills every Material 3 colour role, and `themeShapes(scale)` feeds `MaterialTheme(shapes = ...)` so one number changes the roundness of buttons, chips, tabs, fields and dialogs. `cardC()` reads the tokens, and `AppCard { }` is the intended painter for cards. Put new colours/radii/shadows in a `SurfaceSpec`, never in a screen. Semantic tokens `favorite`, `highlight`/`onHighlight` and `onMedia` live on `AppThemeSpec` too — screens must read those instead of `Color(0x…)`. Every card uses `AppCard { }` (a `Surface` painter reading `LocalTheme.current.card`; optional `fill`/`contentColor` for selected states) — do not use `Card` in screens. Styles are indices in `styleNames`; append new ones, never insert, because the index is what `AppSettings.style` saves. Style 3 is Clay: pastel palette in `buildScheme`, plus `border`, `shadowColor`, `innerLight` and 28dp corners in `themeSpec`. Clay uses only ordinary drawing APIs, so it works on every supported Android version; `shadowColor` is ignored below Android 9 by the platform. `Settings` shows "tokens v4" under Style as a build marker; remove it when the style work is finished. Style 4 is **Neumorph**: a pale grey sheet (`#E4E7EE` bg, `#EAEDF4` cards) in `buildScheme`, and `AppCard` draws its own twin soft shadows from `SurfaceSpec.darkShadow` / `lightShadow` / `raise` / `sheen` — a stack of 8 concentric rings per side whose alpha fades outward, so no blur filter is needed and it works on API 26. With the Dark base it becomes a soft charcoal version. The study screen is untouched (it always uses `darkPalette(0)`).
-- **Neumorph text fields and top-bar icons:** decorate the existing Material component, never wrap it. A text field keeps all its own arguments and adds `shape = fieldShape()`, `colors = fieldColors()` and `modifier = Modifier.….neumorphField()`. A top-bar (or any) `IconButton` adds `modifier = Modifier.neumorphIcon()`. All three helpers are no-ops on the other four styles, and they do not change size, so they cannot move the layout. `neumorphIcon()` only draws a raised circle behind the IconButton (the 48dp touch target, ripple and content colour stay Material's); `neumorphField()` hides the outline and draws the pressed-in edge gradients behind the field. **Do not create an `AppField`/`AppIconButton` wrapper** — a wrapper has to re-declare every parameter and that is exactly what broke the 2026-11-24 build (`keyboardOptions` was not forwarded). `Review.kt` (black study screen), `Ink.kt` and `Media.kt` keep plain Material on purpose.
-- **New card content type:** new `Item.type` string; handle it in the editor item loop (App.kt), in `Review.kt` (visuals), `Tsv`/`Backup` if it has files; media files must be copied in `Bulk.copyMedia` and added to backups.
-- **Help text:** edit the `helpSections` list in `Help.kt` (plain strings; escape `$` as `\$` and backslashes as `\\`). Keep the language simple enough for an 8-year-old, with examples.
-- Always update `Help.kt` when behavior visible to the user changes.
+## 4. Key features implemented (committed)
 
-## 5. Pitfalls learned the hard way (avoid repeating them)
+Commit `6f1c2c7` "Add between-set review, wrong-card spacing, and in-app reminders" (plus earlier
+`b317afc` ZIP import/export and `c061c32` long-press zoom).
 
-- `Modifier.weight(...)` only works directly inside a `Row`/`Column` scope. `Modifier.align` only inside `Box`.
-- In `graphicsLayer { }`, `density` is the layer scope's Float. Do **not** name an outer variable `density` (name it `dens`).
-- `import` is a Kotlin keyword: do not name functions `import` (use `restore`).
-- A `$` inside a Kotlin string must be written `\$` unless you want a template.
-- Experimental APIs need `@file:OptIn(...)` at the top of the file: `ExperimentalMaterial3Api`, `ExperimentalFoundationApi` (combinedClickable), `ExperimentalComposeUiApi` (`PointerInputChange.historical`).
-- Name clashes: do not call your own classes `Card`, `Stroke`, `Dao`, `Settings` etc. when Compose/Room/Android types of the same name are imported (`InkStroke`, `Flashcard`, `AppDao` exist for this reason).
-- material3 1.2.1: `LinearProgressIndicator(progress = { ... })` takes a lambda. Avoid `ColorScheme` parameters added later (`surfaceContainer*`).
-- `kotlin.math.removeLast` / `List.removeLast()` crashes on newer JDKs: use `removeAt(lastIndex)`.
-- Room `@Query` with `IN (:ids)`: chunk lists to <=500 ids (see `Bulk`).
-- A `when` / `if` branch that removes a composable (e.g. "Loading...") destroys its WebView: keep `FaceView` composed to avoid flicker/lag.
-- Never delete media files from inside the editor (the user may leave without saving); orphan files are acceptable.
-- Never use destructive Room migrations.
-- Release build runs R8: if you add reflection-based libraries, add keep rules.
-- A missing import is the most common build error (it happened with `Alignment` in Browse.kt). When a file starts using a new type (`Alignment`, `Color`, `clip`, `alpha`, `RoundedCornerShape`...), add its import in that file.
+### Between-set review
+- A set finishes at its configured card count (e.g. 10-card set stays 10).
+- After the set's first pass, an automatic **Review missed · n** round reviews only the cards
+  answered `Again` in that set.
+- `Again` repeats the card within the review until `Good`; only first-attempt `Good` in set or
+  review counts as a correct check; retry `Good` adds no check and resets consecutive count to 0.
+- Wrong card leaves the pool only after configured consecutive first-attempt correct checks
+  (default 4 = number of spacing waits + 1); any miss resets count and card re-enters review.
+- Zero misses → go directly to `Set complete` with **Next set** button.
 
-## 6. Known issues / unverified
+### Wrong-card spacing & cap
+- Replaced old percentage share (10%/25%/40%) and clear-checks dropdown with **Wrong-card spacing**
+  (slash-separated waits, default `0/0/0`; 1–4 waits, values 0–99; invalid/empty → `0/0/0`)
+  and **Wrong cards at end of set** (`All` default, or max 1–10).
+- Unintroduced cards fill first; longest-waiting wrong cards first at the back; overflow waits;
+  set size fixed.
+- `0/0/0` clears after 4 consecutive checks; `1/2/4` waits 1/2/4 sets after checks 1/2/3,
+  check 4 clears.
+- `Bring missed cards back in later sets` ON/OFF kept; OFF delays wrong cards until new cards exhausted.
 
-- Nothing has been compiled or run by an AI. Unverified on a real device: handwriting smoothness/latency, 3D flip smoothness (rotating a WebView layer), clipboard image paste on all phones, release/R8 build, swipe feel, resume flow.
-- Bulk selection exists only inside a deck / "All cards", not in home search results.
-- Deleting cards leaves their image/audio files on the phone (no cleanup tool yet).
-- Review history (`ReviewLog`) is not included in backups.
-- TSV export has no images/audio/handwriting.
-- The ink page is a fixed rectangle; no pinch-zoom while writing.
-- Duplicating a card from the editor duplicates the **saved** version.
+### Reminders (in-app + notification)
+- Manual date/time reminders kept.
+- Due reminder → system notification in shade + persistent Home reminder banner until studied/dismissed + launcher dot/badge while active.
+- Reminders screen: **Due now** then **Upcoming**; tapping opens cards immediately (upcoming can be opened early).
+- In-app entry stays until all cards finished or **Dismiss** tapped; backing out after opening leaves it.
+- Swiping system notification removes launcher dot but keeps in-app entry; dismissing in-app cancels notification/dot too.
+- Hardened: request permission when setting reminder; don't clear saved card reminder if posting failed; restore alarms after reboot; app-owned small icon `ic_stat_flashcards`; enable badges explicitly; posted-state marker `reminder_state` key `posted_<deckId>_<at>` prevents re-posting after swipe; cleared on dismissal/new reminder.
 
-## 7. Not implemented yet (user specification "V2", remaining rounds)
+## 5. Navigation hints for agents
 
-Done so far: favorites, bookmarks, suspend, state labels, search operators, filter chips, duplicate card/deck, merge decks, move cards, multi-select bulk ops, TSV export of selection/results, custom study (bookmarked/favorites/weak/missed), set size, carry-over, streak bonus, swipe study, resume, themes, Help with search.
+`AGENTS.md` (root) is the sparse navigation pointer — keep it sparse, update only file locations.
+`GLOSSARY.md` holds canonical study vocabulary (between-set review, wrong pool, correct check,
+spacing, clearing, deck complete, reminder, card package, backup).
+`Help.kt` documents the user-facing feature sections.
 
-Remaining:
-- **Round B:** next-interval labels on answer buttons (`Again <10m, Hard 1d, Good 4d, Easy 10d` taken from the scheduler); Due/New/Learning counts on screen; per-card difficulty label (Easy/Normal/Hard/Very hard, manual override); home-screen shortcuts block ("Today's Study", Favorites, Weak, Missed, Recently added); "Cards I got wrong" for last session / 7 days / custom period.
-- **Round C (stats/history):** today stats (cards studied, reviews, new, accuracy), per-deck counts, reviews per day, history by day with tap-for-details, optional gentle streak ("no punishment for missing a day"), simple calendar of study days. Keep the UI simple, no giant dashboards.
-- **Round D (editor/media):** reorder faces; hide unused faces; "Preview card" exactly as in study; TSV column mapping (choose which column becomes which face); clipboard suggestion buttons in the editor (image -> "Paste image", TSV -> "Import N rows", text -> "Paste text", LaTeX -> "Paste formula"); double-tap zoom + reset on images; audio pause/seek, duration display, optional auto-play when a face opens; media storage screen (total size, largest, unused media cleanup); formula size setting (small/medium/large); undo/redo in the text editor; duplicate card with media.
-- **Round E (safety/scale):** backups including review history; automatic daily/weekly backups keeping several generations (never silently overwrite the only backup); confirmations for restore and other destructive actions; **subdecks** (optional, simple decks must stay simple); performance with 5,000-10,000 cards and many images/audio; don't hold all media in memory.
-- **Not wanted yet:** cloud sync, Anki sync, cloze deletion, image occlusion, video, widgets, social features, in-app AI.
+If you need to touch the study engine, start with `StudyControllerImpl.kt` + `StudySetBuilderImpl.kt`.
+If you need reminders, start with `Reminders.kt` + `ReminderScreen.kt` + `MainActivity.kt` + `App.kt`.
 
-## 8. The user's design intentions
+## 6. Git workflow (what was done)
 
-- "A lightweight, modern, much simpler Anki designed for AI-assisted studying." Fast, simple, reliable, offline, no account.
-- Clean minimal **black/dark** look, muted neutral themes only. Study screen modelled on a reference app: pure black, back arrow top-left, gear top-right, text **centered**, bottom row `bookmark + "3 of 112"`, `card icon + "Correct: 100%"`, `star + "Streak: 0"`.
-- Study card: black with a thin rounded border (toggle in settings).
-- Smooth like an iPhone / 120 Hz app: animate only transform/opacity, no jank, no flicker.
-- **Every behavior must be toggleable in Settings.** Settings live behind one gear icon on the study screen.
-- Formulas: **no formula-building buttons**. The user pastes LaTeX from anywhere and it must render.
-- Opening a deck list shows cards from the **start** (oldest first by default).
-- A Help section anyone (even a 7-year-old) can follow, with detailed examples of every setting. Keep it updated.
-- Does **not** want: fake buttons, placeholder features, clutter on the main study screen, unnecessary settings on the main screen, punishing streaks, accounts, unstable experiments.
+1. Stage only intentional changes (exclude untracked `notes/` and `test.txt`).
+2. `git commit -F <temp-message-file>` (avoids Windows cmd quoting issues).
+3. `git push` to trigger CI → builds APK + runs tests → artifacts available in Actions.
 
-## 9. How to answer the user
+Untracked `notes/` and `test.txt` must never be committed or deleted.
 
-1. Briefly restate what you will change (in plain words).
-2. Give the **complete content of every changed file**, each in its own code block, with its full path.
-3. Give the 4 install steps (replace files -> commit -> push -> wait for green tick) only if the user seems unsure.
-4. Say what to test afterwards (2-4 concrete steps).
-5. Remind the user that if the build fails they should send a screenshot of the red error lines.
-6. If a requested change could break the data or cannot be done on Android, say so honestly and offer the closest option.
+## 7. Constraints to remember
+
+- **No Android SDK locally** → CI builds/tests; local `gradle` commands fail.
+- **8 GB RAM laptop** → gradle.properties memory caps; don't raise heap/parallelism.
+- **Kotlin 1.9.24**, **AGP 8.5.2**, **JDK 17** for `compileOptions`/`jvmTarget`.
+- **minSdk 26** → reminder APIs used must be compatible (notification channels, boot receiver).
+- Tests are JUnit 4 + kotlin-test + coroutines-test 1.8.0; run via `gradle test` in CI only.
