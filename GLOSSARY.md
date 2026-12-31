@@ -75,7 +75,10 @@ The control on a face before the last that turns the card to its next face witho
 An optional auto-advancing study mode: each face of a card is shown for a chosen number of seconds, any recording on that face plays automatically, and the next card starts after the last face.
 
 ## Card package (ZIP)
-A ZIP file holding `cards.csv` and a `media/` folder, used to bring cards with pictures and recordings into or out of the app. In a card package, `front` is Face 1 and `back` is Face 2. A card package carries card content only; it is not a **Backup**.
+A ZIP file holding `cards.csv` and a `media/` folder, used to bring cards with pictures, recordings and handwriting into or out of the app. A card package carries card content and tags only — every face (up to 5), text, formulas, pictures, recordings and handwriting — never study progress. Exported packages are lossless: the app can import any package it exported. A **simple card table** and the older two-face (front/back) table are accepted on import. A card package is not a **Backup**.
+
+## Simple card table
+The five-face form of `cards.csv` accepted for AI-made cards: one row per card, Face 1 to Face 5 filled from Face 1 with no gaps, each face holding text or a formula plus at most one picture and one recording. It cannot carry handwriting or more than one picture on a face; only a lossless **Card package (ZIP)** can.
 
 ## Backup
 A ZIP restore file holding the app's own backup data (decks, cards, progress and all media). It is used to restore or move the whole app data, not to share a card list.

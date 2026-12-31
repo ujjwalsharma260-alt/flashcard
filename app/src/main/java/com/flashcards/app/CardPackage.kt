@@ -12,6 +12,11 @@ import java.util.zip.ZipOutputStream
  * Reader, writer and validation for a Card package (ZIP):
  * cards.csv at the top level + pictures/recordings inside media/.
  *
+ * Three table shapes are accepted on import:
+ *  - lossless (written by export): one row per item, columns card,face,pos,type,data,tags
+ *  - simple five-face table (for AI-made cards): face1_text,face1_image,face1_audio ... face5_audio
+ *  - old two-face table: front,back,front_image,back_image,front_audio,back_audio
+ *
  * Pure Kotlin (no Android imports) so the whole format, validation and
  * round-trip can be unit tested on the JVM. File copying and Room saving live
  * in CardPackageStore.
@@ -21,36 +26,49 @@ object CardPackage {
     const val MEDIA_DIR = "media/"
     private const val MAX_CSV_BYTES = 20 * 1024 * 1024
 
-    val HEADER = listOf("front", "back", "front_image", "back_image", "front_audio", "back_audio")
+    /** Lossless export table: one row per item; tags sit on the card's first row. */
+    val LOSSLESS_HEADER = listOf("card", "face", "pos", "type", "data", "tags")
+
+    /** Simple five-face table for AI-made cards: one row per card, Face 1 to Face 5. */
+    val SIMPLE_HEADER = (1..5).flatMap { n -> listOf("face${n}_text", "face${n}_image", "face${n}_audio") }
+
+    /** Old two-face table: still accepted on import. */
+    val LEGACY_HEADER = listOf("front", "back", "front_image", "back_image", "front_audio", "back_audio")
+
     val IMAGE_EXT = setOf("png", "jpg", "jpeg", "webp")
     val AUDIO_EXT = setOf("mp3", "m4a")
 
-    /** One CSV row: front/back text and the (bare) media file names inside media/. */
-    data class PackageCard(
-        val front: String = "",
-        val back: String = "",
-        val frontImage: String = "",
-        val backImage: String = "",
-        val frontAudio: String = "",
-        val backAudio: String = ""
-    ) {
-        fun mediaRefs(): List<MediaRef> = listOfNotNull(
-            ref(0, "IMAGE", frontImage),
-            ref(0, "AUDIO", frontAudio),
-            ref(1, "IMAGE", backImage),
-            ref(1, "AUDIO", backAudio)
-        )
+    private val LOSSLESS_REQUIRED = listOf("card", "face", "type", "data")
+    private val LOSSLESS_TYPES = setOf("TEXT", "LATEX", "IMAGE", "AUDIO", "INK")
+    private val SIMPLE_KINDS = listOf("text", "image", "audio")
 
-        private fun ref(side: Int, kind: String, name: String): MediaRef? =
-            if (name.isBlank()) null else MediaRef(side, kind, name)
+    enum class Format { LOSSLESS, SIMPLE, LEGACY }
+
+    /** One piece of face content in a package. type: TEXT, LATEX, IMAGE, AUDIO or INK. */
+    data class PackageItem(val type: String, val data: String)
+
+    /** One face of a package card. [number] is 1..5. Items are in saved order. */
+    data class PackageFace(val number: Int, val items: List<PackageItem>)
+
+    /** One card in a package: faces in ascending order and optional tags. */
+    data class PackageCard(val faces: List<PackageFace> = emptyList(), val tags: String = "") {
+        fun mediaRefs(): List<MediaRef> = faces.flatMap { f ->
+            f.items.mapNotNull { item ->
+                when (item.type) {
+                    "IMAGE" -> if (item.data.isBlank()) null else MediaRef(f.number, "IMAGE", item.data)
+                    "AUDIO" -> if (item.data.isBlank()) null else MediaRef(f.number, "AUDIO", item.data)
+                    else -> null
+                }
+            }
+        }
     }
 
-    /** A media reference from a CSV row. side 0 = front, 1 = back. kind = IMAGE or AUDIO. */
-    data class MediaRef(val side: Int, val kind: String, val fileName: String)
+    /** A media reference from a package item. face is 1..5. kind = IMAGE or AUDIO. */
+    data class MediaRef(val face: Int, val kind: String, val fileName: String)
 
     data class ScannedCard(val line: Int, val card: PackageCard)
 
-    /** A skipped CSV row, with the line number and the reason shown in the preview. */
+    /** A skipped card or row, with its first line number and the reason shown in the preview. */
     data class Problem(val line: Int, val reason: String, val preview: String = "")
 
     data class ScanResult(
@@ -58,16 +76,17 @@ object CardPackage {
         val problems: List<Problem> = emptyList(),
         val missing: List<String> = emptyList(),
         val error: String? = null,
-        val totalRows: Int = 0
+        val totalCards: Int = 0,
+        val format: Format? = null
     )
 
-    /** Item ready to save for one imported card. */
+    /** Item ready to save for one imported card. face is 0-based in storage. */
     data class NewItem(val face: Int, val pos: Int, val type: String, val data: String)
 
     /** Item loaded from the database for export. */
     data class SourceItem(val face: Int, val pos: Int, val type: String, val data: String)
 
-    data class SourceCard(val id: Long, val items: List<SourceItem>)
+    data class SourceCard(val id: Long, val items: List<SourceItem>, val tags: String = "")
 
     /** A stored media file that goes into media/ on export. */
     data class ExportMedia(val kind: String, val name: String)
@@ -78,6 +97,8 @@ object CardPackage {
         val skippedCards: Int = 0,
         val skippedItems: Int = 0
     )
+
+    private data class LosslessItem(val face: Int, val pos: Int, val order: Int, val type: String, val data: String)
 
     /** True when [name] is a plain file name that cannot point outside a folder. */
     fun isSafeFileName(name: String): Boolean {
@@ -151,7 +172,7 @@ object CardPackage {
         }
     }
 
-    /** Parse cards.csv and check rows against the media files found in the ZIP. */
+    /** Parse cards.csv and check its cards against the media files found in the ZIP. */
     fun analyze(csvText: String, mediaEntries: Set<String>): ScanResult {
         val rows = Csv.parse(csvText, ',')
         if (rows.isEmpty()) return ScanResult(error = "cards.csv is empty.")
@@ -161,136 +182,328 @@ object CardPackage {
         val names = header.cells.map { it.trim().lowercase(Locale.ROOT) }
         val index = HashMap<String, Int>()
         for (i in names.indices) if (!index.containsKey(names[i])) index[names[i]] = i
-        if (!index.containsKey("front") || !index.containsKey("back")) {
-            return ScanResult(error = "cards.csv needs a header row with front and back columns.")
+
+        val dataRows = rows.subList(headerPos + 1, rows.size).filter { r -> r.cells.any { it.isNotBlank() } }
+
+        val hasAllLossless = LOSSLESS_REQUIRED.all { it in index }
+        val hasSomeLossless = LOSSLESS_REQUIRED.any { it in index }
+        val hasLegacy = "front" in index && "back" in index
+        val simpleFaces = (1..5).filter { n ->
+            SIMPLE_KINDS.any { kind -> "face${n}_$kind" in index }
         }
-        val cols = HashMap<String, Int>()
-        for ((name, idx) in index) if (name in HEADER) cols[name] = idx
+
+        return when {
+            hasAllLossless -> analyzeLossless(header, index, dataRows, mediaEntries)
+            hasSomeLossless && !hasLegacy && simpleFaces.isEmpty() ->
+                ScanResult(error = "Lossless cards.csv needs card, face, type and data columns.")
+            hasLegacy -> analyzeSimple(header, index, dataRows, mediaEntries, Format.LEGACY)
+            simpleFaces.isNotEmpty() -> {
+                if (simpleFaces.size < 2) {
+                    ScanResult(error = "The five-face cards.csv needs at least two face columns (for example face1_text and face2_text).")
+                } else {
+                    analyzeSimple(header, index, dataRows, mediaEntries, Format.SIMPLE)
+                }
+            }
+            else -> ScanResult(
+                error = "cards.csv needs a header row. Use the exported card table (card,face,pos,type,data,tags), " +
+                    "the five-face table (face1_text ... face5_audio), or the old front/back columns."
+            )
+        }
+    }
+
+    private fun rowSnippet(r: Csv.Row): String =
+        r.cells.map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" | ").take(120)
+
+    /** Returns [name] when it is safe, allowed and present; otherwise records the issue and returns null. */
+    private fun validateMedia(
+        name: String,
+        kind: String,
+        mediaEntries: Set<String>,
+        missing: MutableSet<String>,
+        issues: MutableList<String>,
+        prefix: String
+    ): String? {
+        if (!isSafeFileName(name)) {
+            issues.add("$prefix: file name must be only a name inside media/ (got \"$name\")")
+            return null
+        }
+        if (!isAllowedFor(kind, name)) {
+            val want = if (kind == "IMAGE") "png, jpg, jpeg or webp" else "mp3 or m4a"
+            issues.add("$prefix: unsupported file type for \"$name\" (use $want)")
+            return null
+        }
+        if (name !in mediaEntries) {
+            missing.add(name)
+            issues.add("$prefix: Missing media file: $name")
+            return null
+        }
+        return name
+    }
+
+    /** Lossless row-per-item table: card,face,pos,type,data,tags. One bad item drops the whole card. */
+    private fun analyzeLossless(
+        header: Csv.Row,
+        index: Map<String, Int>,
+        rows: List<Csv.Row>,
+        mediaEntries: Set<String>
+    ): ScanResult {
+        val colCard = index.getValue("card")
+        val colFace = index.getValue("face")
+        val colType = index.getValue("type")
+        val colData = index.getValue("data")
+        val colPos = index["pos"]
+        val colTags = index["tags"]
+
+        fun cell(r: Csv.Row, col: Int?): String = if (col == null) "" else (r.cells.getOrNull(col) ?: "")
 
         val cards = ArrayList<ScannedCard>()
         val problems = ArrayList<Problem>()
         val missing = LinkedHashSet<String>()
-        var total = 0
 
-        for (ri in headerPos + 1 until rows.size) {
-            val r = rows[ri]
-            if (r.cells.all { it.isBlank() }) continue
-            total++
-
-            fun cell(name: String): String {
-                val i = cols[name] ?: return ""
-                return r.cells.getOrNull(i) ?: ""
-            }
-
-            val front = cell("front")
-            val back = cell("back")
-            val rawFrontImage = cell("front_image").trim()
-            val rawBackImage = cell("back_image").trim()
-            val rawFrontAudio = cell("front_audio").trim()
-            val rawBackAudio = cell("back_audio").trim()
-
-            val issues = ArrayList<String>()
-            if (r.cells.size > header.cells.size) issues.add("Row has more columns than the header")
-            if (front.isBlank() && rawFrontImage.isEmpty() && rawFrontAudio.isEmpty()) {
-                issues.add("Front side has no text, image or audio")
-            }
-            if (back.isBlank() && rawBackImage.isEmpty() && rawBackAudio.isEmpty()) {
-                issues.add("Back side has no text, image or audio")
-            }
-
-            val frontImage = checkMedia(rawFrontImage, "IMAGE", "front_image", mediaEntries, missing, issues)
-            val backImage = checkMedia(rawBackImage, "IMAGE", "back_image", mediaEntries, missing, issues)
-            val frontAudio = checkMedia(rawFrontAudio, "AUDIO", "front_audio", mediaEntries, missing, issues)
-            val backAudio = checkMedia(rawBackAudio, "AUDIO", "back_audio", mediaEntries, missing, issues)
-
-            if (issues.isEmpty()) {
-                cards.add(ScannedCard(r.line, PackageCard(front, back, frontImage, backImage, frontAudio, backAudio)))
+        // Rows without a usable card number cannot belong to a card.
+        val groups = LinkedHashMap<String, MutableList<Csv.Row>>()
+        var loose = 0
+        for (r in rows) {
+            val cardId = cell(r, colCard).trim()
+            if (cardId.isEmpty()) {
+                loose++
+                problems.add(Problem(r.line, "Missing card number", rowSnippet(r)))
             } else {
-                val snippet = listOf(front, back).map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" | ")
-                problems.add(Problem(r.line, issues.distinct().joinToString("; "), snippet.take(120)))
+                groups.getOrPut(cardId) { ArrayList() }.add(r)
             }
         }
-        return ScanResult(cards, problems, missing.toList().sorted(), totalRows = total)
+
+        for ((_, cardRows) in groups) {
+            val issues = ArrayList<String>()
+            val cardMissing = LinkedHashSet<String>()
+            val parsed = ArrayList<LosslessItem>()
+            var tags = ""
+            for ((idx, r) in cardRows.withIndex()) {
+                if (idx == 0) tags = cell(r, colTags).trim()
+                if (r.cells.size > header.cells.size) {
+                    issues.add("Row ${r.line}: more columns than the header")
+                    continue
+                }
+                val faceText = cell(r, colFace).trim()
+                val face = faceText.toIntOrNull()
+                if (face == null || face !in 1..5) {
+                    issues.add("Row ${r.line}: face must be 1 to 5 (got \"$faceText\")")
+                    continue
+                }
+                val typeText = cell(r, colType).trim()
+                val type = typeText.uppercase(Locale.ROOT)
+                if (type !in LOSSLESS_TYPES) {
+                    issues.add("Row ${r.line}: unknown type \"$typeText\"")
+                    continue
+                }
+                val rawData = cell(r, colData)
+                if (rawData.isBlank()) continue
+                val data: String = if (type == "IMAGE" || type == "AUDIO") {
+                    val name = rawData.trim()
+                    if (validateMedia(name, type, mediaEntries, cardMissing, issues, "Row ${r.line}") == null) continue
+                    name
+                } else {
+                    rawData
+                }
+                val posText = cell(r, colPos).trim()
+                val pos: Int
+                if (colPos != null && posText.isNotEmpty()) {
+                    val p = posText.toIntOrNull()
+                    if (p == null) {
+                        issues.add("Row ${r.line}: pos must be a number (got \"$posText\")")
+                        continue
+                    }
+                    pos = p
+                } else {
+                    pos = parsed.size + 1
+                }
+                parsed.add(LosslessItem(face, pos, parsed.size, type, data))
+            }
+            missing.addAll(cardMissing)
+
+            if (issues.isEmpty() && parsed.isEmpty()) issues.add("Card has no items")
+
+            if (issues.isNotEmpty()) {
+                problems.add(Problem(cardRows.first().line, issues.distinct().joinToString("; "), rowSnippet(cardRows.first())))
+            } else {
+                val faces = parsed.groupBy { it.face }.toSortedMap().map { (number, list) ->
+                    val items = list.sortedWith(compareBy<LosslessItem> { it.pos }.thenBy { it.order })
+                        .map { PackageItem(it.type, it.data) }
+                    PackageFace(number, items)
+                }
+                cards.add(ScannedCard(cardRows.first().line, PackageCard(faces, tags)))
+            }
+        }
+
+        return ScanResult(
+            cards = cards,
+            problems = problems,
+            missing = missing.toList().sorted(),
+            totalCards = groups.size + loose,
+            format = Format.LOSSLESS
+        )
     }
 
-    private fun checkMedia(
-        raw: String,
-        kind: String,
-        column: String,
+    private fun buildFace(
+        number: Int,
+        text: String,
+        image: String,
+        imageLabel: String,
+        audio: String,
+        audioLabel: String,
         mediaEntries: Set<String>,
         missing: MutableSet<String>,
         issues: MutableList<String>
-    ): String {
-        if (raw.isEmpty()) return ""
-        if (!isSafeFileName(raw)) {
-            issues.add("$column: file name must be only a name inside media/ (got \"$raw\")")
-            return ""
+    ): PackageFace? {
+        val items = ArrayList<PackageItem>()
+        if (text.isNotBlank()) {
+            val e = Csv.cellToItem(text)
+            items.add(PackageItem(e.type, e.data))
         }
-        if (!isAllowedFor(kind, raw)) {
-            val want = if (kind == "IMAGE") "png, jpg, jpeg or webp" else "mp3 or m4a"
-            issues.add("$column: unsupported file type for \"$raw\" (use $want)")
-            return ""
+        if (image.isNotEmpty()) {
+            if (validateMedia(image, "IMAGE", mediaEntries, missing, issues, imageLabel) != null) {
+                items.add(PackageItem("IMAGE", image))
+            }
         }
-        if (raw !in mediaEntries) {
-            missing.add(raw)
-            issues.add("Missing media file: $raw")
-            return ""
+        if (audio.isNotEmpty()) {
+            if (validateMedia(audio, "AUDIO", mediaEntries, missing, issues, audioLabel) != null) {
+                items.add(PackageItem("AUDIO", audio))
+            }
         }
-        return raw
+        return if (items.isEmpty()) null else PackageFace(number, items)
+    }
+
+    /** Simple five-face table and old two-face table: one row per card, validated row by row. */
+    private fun analyzeSimple(
+        header: Csv.Row,
+        index: Map<String, Int>,
+        rows: List<Csv.Row>,
+        mediaEntries: Set<String>,
+        format: Format
+    ): ScanResult {
+        val cards = ArrayList<ScannedCard>()
+        val problems = ArrayList<Problem>()
+        val missing = LinkedHashSet<String>()
+        val faceCount = if (format == Format.LEGACY) 2 else 5
+
+        for (r in rows) {
+            val issues = ArrayList<String>()
+            fun cell(label: String): String {
+                val i = index[label] ?: return ""
+                return r.cells.getOrNull(i) ?: ""
+            }
+            if (r.cells.size > header.cells.size) issues.add("Row has more columns than the header")
+
+            val presentFaces = ArrayList<PackageFace>()
+            for (n in 1..faceCount) {
+                val legacy = format == Format.LEGACY
+                val text = cell(if (legacy) (if (n == 1) "front" else "back") else "face${n}_text")
+                val imageLabel = if (legacy) (if (n == 1) "front_image" else "back_image") else "face${n}_image"
+                val audioLabel = if (legacy) (if (n == 1) "front_audio" else "back_audio") else "face${n}_audio"
+                val face = buildFace(
+                    n, text, cell(imageLabel).trim(), imageLabel, cell(audioLabel).trim(), audioLabel,
+                    mediaEntries, missing, issues
+                )
+                if (face != null) presentFaces.add(face)
+            }
+
+            if (presentFaces.isEmpty()) {
+                issues.add("Card has no content on any face")
+            } else if (format == Format.LEGACY) {
+                if (presentFaces.size < 2 || presentFaces[0].number != 1) {
+                    issues.add("Both Face 1 and Face 2 need text, image or audio")
+                }
+            } else {
+                val numbers = presentFaces.map { it.number }
+                if (numbers != (1..numbers.size).toList()) {
+                    val firstMissing = (1..5).first { it !in numbers }
+                    val hasAfter = numbers.any { it > firstMissing }
+                    if (firstMissing == 1 || hasAfter) {
+                        issues.add("Faces must be filled in order from Face 1 with no gaps (Face $firstMissing is empty)")
+                    } else {
+                        issues.add("Card needs at least 2 faces")
+                    }
+                }
+            }
+
+            if (issues.isEmpty()) {
+                cards.add(ScannedCard(r.line, PackageCard(presentFaces.sortedBy { it.number }, "")))
+            } else {
+                problems.add(Problem(r.line, issues.distinct().joinToString("; "), rowSnippet(r)))
+            }
+        }
+
+        return ScanResult(
+            cards = cards,
+            problems = problems,
+            missing = missing.toList().sorted(),
+            totalCards = rows.size,
+            format = format
+        )
     }
 
     /**
      * Items to save for one scanned card. [storedMedia] maps a package file name
      * (inside media/) to the app's saved file name. Returns null if a referenced
-     * media file has no saved copy.
+     * media file has no saved copy. Faces keep their numbers (minus 1 for storage),
+     * so a lossless card's face order is preserved.
      */
     fun itemsFor(card: PackageCard, storedMedia: Map<String, String>): List<NewItem>? {
         val out = ArrayList<NewItem>()
-
-        fun addFace(face: Int, text: String, image: String, audio: String): Boolean {
+        for (face in card.faces.sortedBy { it.number }) {
             var pos = 0
-            if (text.isNotBlank()) {
-                val e = Csv.cellToItem(text)
-                out.add(NewItem(face, pos, e.type, e.data))
+            for (item in face.items) {
+                if (item.data.isBlank()) continue
+                val data = when (item.type) {
+                    "TEXT", "LATEX", "INK" -> item.data
+                    "IMAGE", "AUDIO" -> storedMedia[item.data] ?: return null
+                    else -> return null
+                }
+                out.add(NewItem(face.number - 1, pos, item.type, data))
                 pos++
             }
-            if (image.isNotBlank()) {
-                val stored = storedMedia[image] ?: return false
-                out.add(NewItem(face, pos, "IMAGE", stored))
-                pos++
-            }
-            if (audio.isNotBlank()) {
-                val stored = storedMedia[audio] ?: return false
-                out.add(NewItem(face, pos, "AUDIO", stored))
-            }
-            return true
         }
-
-        if (!addFace(0, card.front, card.frontImage, card.frontAudio)) return null
-        if (!addFace(1, card.back, card.backImage, card.backAudio)) return null
         return out
     }
 
     /** Escape one field per RFC 4180. */
     private fun esc(s: String): String = Csv.csvEsc(s)
 
-    /** cards.csv text with the required header row and quoted commas/line breaks. */
+    /**
+     * Lossless cards.csv text: one row per item, with the card's tags on its first row.
+     * Header: card,face,pos,type,data,tags.
+     */
     fun buildCsv(cards: List<PackageCard>): String {
         val sb = StringBuilder()
-        sb.append(HEADER.joinToString(",")).append("\r\n")
-        for (c in cards) {
-            val fields = listOf(c.front, c.back, c.frontImage, c.backImage, c.frontAudio, c.backAudio)
-            sb.append(fields.joinToString(",") { esc(it) }).append("\r\n")
+        sb.append(LOSSLESS_HEADER.joinToString(",")).append("\r\n")
+        cards.forEachIndexed { ci, card ->
+            var first = true
+            for (face in card.faces.sortedBy { it.number }) {
+                var pos = 0
+                for (item in face.items) {
+                    if (item.data.isBlank()) continue
+                    pos++
+                    val fields = listOf(
+                        (ci + 1).toString(),
+                        face.number.toString(),
+                        pos.toString(),
+                        item.type,
+                        item.data,
+                        if (first) card.tags else ""
+                    )
+                    first = false
+                    sb.append(fields.joinToString(",") { esc(it) }).append("\r\n")
+                }
+            }
         }
         return sb.toString()
     }
 
     /**
-     * Map stored cards (faces as Item rows) to package rows:
-     * face 1 -> front, face 2 -> back; text and formulas joined with a newline;
-     * first existing image/audio per side. Anything the 6 columns cannot hold
-     * (extra faces, extra media, handwriting, missing files) is counted in
-     * skippedCards / skippedItems.
+     * Map stored cards (items as SourceItem rows) to a lossless export plan.
+     * Every item is carried: text, formulas, pictures, recordings and handwriting,
+     * in saved order on every face, plus the card's tags. Only missing/unknown
+     * items are left out and counted.
      */
     fun planExport(cards: List<SourceCard>, exists: (String, String) -> Boolean): ExportPlan {
         val outCards = ArrayList<PackageCard>()
@@ -300,51 +513,36 @@ object CardPackage {
 
         for (card in cards) {
             val items = card.items.filter { it.data.isNotBlank() }
-            val byFace = items.groupBy { it.face }
-            var localSkipped = items.count { it.face < 0 || it.face >= 2 }
+            val faces = ArrayList<PackageFace>()
             val localMedia = ArrayList<ExportMedia>()
-
-            fun side(face: Int): Triple<String, String, String> {
-                val list = (byFace[face] ?: emptyList()).sortedBy { it.pos }
-                val texts = ArrayList<String>()
-                for (it in list) {
+            val byFace = items.groupBy { it.face }
+            for (faceIndex in byFace.keys.sorted()) {
+                val faceItems = byFace.getValue(faceIndex).sortedBy { it.pos }
+                if (faceIndex < 0 || faceIndex > 4) {
+                    skippedItems += faceItems.size
+                    continue
+                }
+                val outItems = ArrayList<PackageItem>()
+                for (it in faceItems) {
                     when (it.type) {
-                        "TEXT" -> texts.add(it.data)
-                        "LATEX" -> texts.add("\$\$" + it.data + "\$\$")
-                    }
-                }
-                fun mediaName(kind: String): String {
-                    var chosen = ""
-                    for (it in list) {
-                        if (it.type != kind) continue
-                        if (chosen.isEmpty() && isAllowedFor(kind, it.data) && exists(kind, it.data)) {
-                            chosen = it.data
-                        } else {
-                            localSkipped++
+                        "TEXT", "LATEX", "INK" -> outItems.add(PackageItem(it.type, it.data))
+                        "IMAGE", "AUDIO" -> {
+                            if (isAllowedFor(it.type, it.data) && exists(it.type, it.data)) {
+                                outItems.add(PackageItem(it.type, it.data))
+                                localMedia.add(ExportMedia(it.type, it.data))
+                            } else {
+                                skippedItems++
+                            }
                         }
-                    }
-                    if (chosen.isNotEmpty()) localMedia.add(ExportMedia(kind, chosen))
-                    return chosen
-                }
-                val image = mediaName("IMAGE")
-                val audio = mediaName("AUDIO")
-                for (it in list) {
-                    if (it.type != "TEXT" && it.type != "LATEX" && it.type != "IMAGE" && it.type != "AUDIO") {
-                        localSkipped++
+                        else -> skippedItems++
                     }
                 }
-                return Triple(texts.joinToString("\n"), image, audio)
+                if (outItems.isNotEmpty()) faces.add(PackageFace(faceIndex + 1, outItems))
             }
-
-            val f = side(0)
-            val b = side(1)
-            val frontEmpty = f.first.isBlank() && f.second.isEmpty() && f.third.isEmpty()
-            val backEmpty = b.first.isBlank() && b.second.isEmpty() && b.third.isEmpty()
-            if (frontEmpty || backEmpty) {
+            if (faces.isEmpty()) {
                 skippedCards++
             } else {
-                outCards.add(PackageCard(f.first, b.first, f.second, b.second, f.third, b.third))
-                skippedItems += localSkipped
+                outCards.add(PackageCard(faces, card.tags))
                 media.addAll(localMedia)
             }
         }

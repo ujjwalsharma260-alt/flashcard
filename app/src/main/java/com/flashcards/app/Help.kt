@@ -157,7 +157,8 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "4. You see a preview: how many cards were found, and the first few. Pick the deck (or make a new one) and tap Import.\n\n" +
         "More columns make more faces: 3 columns = 3 faces, up to 5. Formulas in the text stay exactly as they are and show as maths.\n" +
         "If some lines are broken, the app imports the good ones and tells you which rows were bad.\n" +
-        "Tap Copy TSV template (first screen menu) to copy the column names to give to the AI.",
+        "Tap Copy TSV template (first screen menu) to copy the column names to give to the AI.\n" +
+        "To bring pictures and recordings with AI-made cards, see section 21: ZIP card packages accept the five-face table with one picture and one recording on each face.",
 
     "16. Backup: keep your cards safe" to
         "On the first screen tap the three dots, then Export backup. Choose where to save. If Google Drive or OneDrive is on your phone, you can pick it in the list. " +
@@ -206,19 +207,23 @@ private val helpSections: List<Pair<String, String>> = listOf(
         "Tip: bookmark the cards you do not know while reading (the flag), then study only those with the Bookmarked button.",
 
     "21. Card packages: import and export with pictures and sound" to
-        "A CARD PACKAGE is one .zip file that brings cards with pictures and recordings into the app, or takes them out. " +
+        "A CARD PACKAGE is one .zip file that brings cards with pictures, recordings and handwriting into the app, or takes them out. " +
         "Inside the ZIP there is a file called cards.csv and a folder called media.\n\n" +
-        "cards.csv is a comma-separated table with a header row. The columns are: front, back, front_image, back_image, front_audio, back_audio. " +
-        "The image and audio columns hold only a file name, for example aspirin.png. That file must be inside the media folder.\n" +
-        "You can leave any field empty, but every card needs something on both sides: text, an image, or a recording. " +
+        "WHAT A PACKAGE HOLDS: card content and tags only — every face (up to 5), text, formulas, pictures, recordings and handwriting. " +
+        "Study progress is not included; use a Backup for that.\n\n" +
+        "EXPORT IS LOSSLESS: Export deck as ZIP (cards + media) — in a deck menu or in the deck's three-dot menu on the home page — " +
+        "writes cards.csv as one row per item with the columns card, face, pos, type, data and tags. " +
+        "Importing that ZIP gives back the same card: all faces and media in the same order, with its tags. " +
+        "You can export a deck, all cards, selected cards or search results as a ZIP.\n\n" +
+        "IMPORT ALSO ACCEPTS: the five-face table (columns face1_text, face1_image, face1_audio ... face5_text, face5_image, face5_audio; " +
+        "2 to 5 faces filled in order with no gaps, one picture and one recording per face — good for cards made by an AI), " +
+        "and the older two-face package (front, back, front_image, back_image, front_audio, back_audio). " +
+        "Image and audio columns hold only a file name, for example aspirin.png, inside the media folder. " +
         "Pictures can be PNG, JPG, JPEG or WEBP. Sound can be MP3 or M4A. Text with commas or line breaks works when it is inside double quotes.\n\n" +
         "TO IMPORT: on the first screen tap the three dots, then Import ZIP (cards + media), and choose the .zip file. " +
-        "Before anything is imported you see a preview: how many cards are ready, which rows will be skipped, and any missing files. " +
-        "Pick a deck or make a new one, then tap Import. Only the good cards are added; rows with a missing file or a path outside the media folder are skipped. " +
+        "Before anything is imported you see a preview: how many cards are ready, the faces with their text and counts, which cards or rows will be skipped, and any missing files. " +
+        "Pick a deck or make a new one, then tap Import. Only the good cards are added. " +
         "The pictures and recordings are copied into the app, so the cards keep working after you delete the ZIP.\n\n" +
-        "TO EXPORT: in a deck menu choose Export deck as ZIP (CSV + media). You can also export all cards, selected cards or search results as a ZIP. " +
-        "A card package only has two sides (front and back) and room for one picture and one recording on each side. " +
-        "Extra faces, extra pictures or handwriting are left out of the package and the app tells you how many.\n\n" +
         "A card package is not a Backup. Use Export backup (three dots on the first screen) to save everything, including progress and all faces."
 )
 

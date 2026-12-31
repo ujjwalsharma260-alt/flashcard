@@ -86,6 +86,8 @@ fun HomeScreen(
     var deleteTarget by remember { mutableStateOf<DeckInfo?>(null) }
     var renameText by remember { mutableStateOf("") }
     var csvDeck by remember { mutableStateOf(0L) }
+    var deckZipId by remember { mutableStateOf(0L) }
+    var deckBackupId by remember { mutableStateOf(0L) }
     var folderText by remember { mutableStateOf("") }
     var moveTarget by remember { mutableStateOf<DeckInfo?>(null) }
     var moveFolder by remember { mutableStateOf("") }
@@ -129,13 +131,27 @@ fun HomeScreen(
     val exportCsvL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) scope.launch {
             val ok = try { writeUriText(ctx, uri, Csv.fromItemsCsv(dao.allItems())) } catch (e: Exception) { false }
-            toast(ctx, if (ok) "Exported all cards as CSV (text and formulas only; use backup for images and audio)" else "Export failed")
+            toast(ctx, if (ok) "Exported all cards as CSV (text and formulas only; use Export ZIP for pictures, recordings and handwriting)" else "Export failed")
         }
     }
     val exportDeckCsvL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) scope.launch {
             val ok = try { writeUriText(ctx, uri, Csv.deckCsv(dao, csvDeck)) } catch (e: Exception) { false }
-            toast(ctx, if (ok) "CSV exported (text and formulas only; use backup for images and audio)" else "Export failed")
+            toast(ctx, if (ok) "CSV exported (text and formulas only; use Export ZIP for pictures, recordings and handwriting)" else "Export failed")
+        }
+    }
+    val exportDeckZipL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            val msg = try {
+                CardPackageStore.export(ctx, db, dao.cardsOfDeck(deckZipId).map { it.id }, uri)
+            } catch (e: Exception) { "Export failed: ${e.message}" }
+            toast(ctx, msg)
+        }
+    }
+    val exportDeckBackupL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri != null) scope.launch {
+            val msg = try { Backup.exportDeck(ctx, db, deckBackupId, uri) } catch (e: Exception) { "Export failed: ${e.message}" }
+            toast(ctx, msg)
         }
     }
     val exportAllZipL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
@@ -164,6 +180,18 @@ fun HomeScreen(
                             tileMenu = 0L
                             csvDeck = d.id
                             exportDeckCsvL.launch(d.name.replace(Regex("""[\\/:*?"<>|]"""), "_") + ".csv")
+                        })
+                        DropdownMenuItem(text = { Text("Export deck as ZIP (cards + media)") }, onClick = {
+                            tileMenu = 0L
+                            deckZipId = d.id
+                            val safe = d.name.replace(Regex("""[\\/:*?"<>|]"""), "_")
+                            exportDeckZipL.launch("$safe-package.zip")
+                        })
+                        DropdownMenuItem(text = { Text("Export deck as Backup (.zip)") }, onClick = {
+                            tileMenu = 0L
+                            deckBackupId = d.id
+                            val safe = d.name.replace(Regex("""[\\/:*?"<>|]"""), "_")
+                            exportDeckBackupL.launch("$safe-backup.zip")
                         })
                         DropdownMenuItem(text = { Text("Rename") }, onClick = { tileMenu = 0L; renameText = d.name; renameTarget = d })
                         DropdownMenuItem(text = { Text("Move to folder") }, onClick = { tileMenu = 0L; moveTarget = d; moveFolder = d.folder })
@@ -220,7 +248,7 @@ fun HomeScreen(
                             DropdownMenuItem(text = { Text("Import CSV/TSV file") }, onClick = { menu = false; tsvFileL.launch(arrayOf("text/csv", "text/comma-separated-values", "text/tab-separated-values", "text/plain", "*/*")) })
                             DropdownMenuItem(text = { Text("Import ZIP (cards + media)") }, onClick = { menu = false; openPackageImport() })
                             DropdownMenuItem(text = { Text("Export all cards as CSV") }, onClick = { menu = false; exportCsvL.launch("flashcards.csv") })
-                            DropdownMenuItem(text = { Text("Export all cards as ZIP (CSV + media)") }, onClick = { menu = false; exportAllZipL.launch("flashcards-package.zip") })
+                            DropdownMenuItem(text = { Text("Export all cards as ZIP (cards + media)") }, onClick = { menu = false; exportAllZipL.launch("flashcards-package.zip") })
                             DropdownMenuItem(text = { Text("Copy TSV template") }, onClick = { menu = false; copyToClipboard(ctx, Tsv.TEMPLATE); toast(ctx, "Template copied") })
                             DropdownMenuItem(text = { Text("Export backup (Drive/OneDrive)") }, onClick = { menu = false; exportL.launch("flashcards-backup.zip") })
                             DropdownMenuItem(text = { Text("Import backup") }, onClick = { menu = false; importL.launch(arrayOf("*/*")) })
@@ -501,7 +529,7 @@ fun DeckScreen(
     val exportTsvL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/tab-separated-values")) { uri ->
         if (uri != null) scope.launch {
             val ok = try { writeUriText(ctx, uri, Tsv.deckTsv(dao, deckId)) } catch (e: Exception) { false }
-            toast(ctx, if (ok) "TSV exported (text and formulas only; use backup for images and audio)" else "Export failed")
+            toast(ctx, if (ok) "TSV exported (text and formulas only; use Export ZIP for pictures, recordings and handwriting)" else "Export failed")
         }
     }
     // NEW: Launcher for single deck backup
@@ -520,7 +548,7 @@ fun DeckScreen(
     val exportCsvL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
         if (uri != null) scope.launch {
             val ok = try { writeUriText(ctx, uri, Csv.deckCsv(dao, deckId)) } catch (e: Exception) { false }
-            toast(ctx, if (ok) "CSV exported (text and formulas only; use backup for images and audio)" else "Export failed")
+            toast(ctx, if (ok) "CSV exported (text and formulas only; use Export ZIP for pictures, recordings and handwriting)" else "Export failed")
         }
     }
     val exportIdsCsvL = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
@@ -576,7 +604,7 @@ fun DeckScreen(
                             DropdownMenuItem(text = { Text("Duplicate") }, onClick = { menu = false; runBulk("Duplicated") { Bulk.duplicateCards(ctx, db, it) } })
                             DropdownMenuItem(text = { Text("Export TSV") }, onClick = { menu = false; exportIds = selected.toList(); exportIdsL.launch("cards.tsv") })
                             DropdownMenuItem(text = { Text("Export CSV") }, onClick = { menu = false; exportIds = selected.toList(); exportIdsCsvL.launch("cards.csv") })
-                            DropdownMenuItem(text = { Text("Export ZIP (CSV + media)") }, onClick = { menu = false; exportIds = selected.toList(); exportIdsZipL.launch("cards-package.zip") })
+                            DropdownMenuItem(text = { Text("Export ZIP (cards + media)") }, onClick = { menu = false; exportIds = selected.toList(); exportIdsZipL.launch("cards-package.zip") })
                             DropdownMenuItem(text = { Text("Delete…") }, onClick = { menu = false; confirmDeleteCards = true })
                         }
                     }
@@ -598,7 +626,7 @@ fun DeckScreen(
                                 DropdownMenuItem(text = { Text("Export CSV of these results") }, onClick = {
                                     menu = false; exportIds = cards.map { it.id }; exportIdsCsvL.launch("cards.csv")
                                 })
-                                DropdownMenuItem(text = { Text("Export ZIP of these results (CSV + media)") }, onClick = {
+                                DropdownMenuItem(text = { Text("Export ZIP of these results (cards + media)") }, onClick = {
                                     menu = false; exportIds = cards.map { it.id }; exportIdsZipL.launch("cards-package.zip")
                                 })
                                 Divider()
@@ -620,7 +648,7 @@ fun DeckScreen(
                                 Text("Export", style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
                                 DropdownMenuItem(text = { Text("Export deck as TSV") }, onClick = { menu = false; exportTsvL.launch("deck.tsv") })
                                 DropdownMenuItem(text = { Text("Export deck as CSV") }, onClick = { menu = false; exportCsvL.launch("deck.csv") })
-                                DropdownMenuItem(text = { Text("Export deck as ZIP (CSV + media)") }, onClick = {
+                                DropdownMenuItem(text = { Text("Export deck as ZIP (cards + media)") }, onClick = {
                                     menu = false
                                     val safe = (info?.name ?: "deck").replace(Regex("""[\\/:*?"<>|]"""), "_")
                                     exportDeckZipL.launch("$safe-package.zip")

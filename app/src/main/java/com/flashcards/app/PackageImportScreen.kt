@@ -78,10 +78,22 @@ fun PackageImportScreen(db: Db, back: () -> Unit) {
                 if (result.error != null) {
                     Text(result.error, color = MaterialTheme.colorScheme.error)
                 } else {
+                    val lossless = result.format == CardPackage.Format.LOSSLESS
+                    val cardWord = if (lossless) "card" else "row"
                     Text("Cards ready to import: ${result.cards.size}", style = MaterialTheme.typography.titleLarge)
+                    if (result.format != null && result.format != CardPackage.Format.LEGACY) {
+                        val allItems = result.cards.flatMap { sc -> sc.card.faces.flatMap { it.items } }
+                        Text(
+                            "${result.cards.size} cards · ${allItems.size} items · " +
+                                "${allItems.count { it.type == "IMAGE" }} pictures · " +
+                                "${allItems.count { it.type == "AUDIO" }} recordings · " +
+                                "${allItems.count { it.type == "INK" }} handwriting",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     if (result.problems.isNotEmpty()) {
                         Text(
-                            "${result.problems.size} of ${result.totalRows} row(s) skipped",
+                            "${result.problems.size} of ${result.totalCards} $cardWord(s) skipped",
                             color = MaterialTheme.colorScheme.error
                         )
                     }
@@ -95,12 +107,12 @@ fun PackageImportScreen(db: Db, back: () -> Unit) {
                         result.missing.forEach { name ->
                             Text("• $name", style = MaterialTheme.typography.bodySmall)
                         }
-                        Text("Rows that use a missing file are skipped.", style = MaterialTheme.typography.bodySmall)
+                        Text("${if (lossless) "Cards" else "Rows"} that use a missing file are skipped.", style = MaterialTheme.typography.bodySmall)
                     }
                     if (result.problems.isNotEmpty()) {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "Skipped rows",
+                            if (lossless) "Skipped cards" else "Skipped rows",
                             style = MaterialTheme.typography.titleMedium,
                             color = MaterialTheme.colorScheme.error
                         )
@@ -108,7 +120,7 @@ fun PackageImportScreen(db: Db, back: () -> Unit) {
                             AppCard(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                                 Column(Modifier.padding(10.dp)) {
                                     Text(
-                                        "Row ${p.line} - ${p.reason}",
+                                        (if (lossless) "Card starting at row ${p.line}" else "Row ${p.line}") + " - ${p.reason}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.error
                                     )
@@ -135,24 +147,64 @@ fun PackageImportScreen(db: Db, back: () -> Unit) {
                             val c = sc.card
                             AppCard(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                                 Column(Modifier.padding(10.dp)) {
-                                    Text(
-                                        "Front: " + c.front.ifBlank { "(no text)" },
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        "Back: " + c.back.ifBlank { "(no text)" },
-                                        maxLines = 3,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val media = listOfNotNull(
-                                        c.frontImage.takeIf { it.isNotBlank() }?.let { "front image: $it" },
-                                        c.frontAudio.takeIf { it.isNotBlank() }?.let { "front audio: $it" },
-                                        c.backImage.takeIf { it.isNotBlank() }?.let { "back image: $it" },
-                                        c.backAudio.takeIf { it.isNotBlank() }?.let { "back audio: $it" }
-                                    )
-                                    if (media.isNotEmpty()) {
-                                        Text(media.joinToString("  ·  "), style = MaterialTheme.typography.labelSmall)
+                                    if (result.format == CardPackage.Format.LEGACY) {
+                                        fun faceText(number: Int): String {
+                                            val face = c.faces.firstOrNull { it.number == number }
+                                            val text = face?.items
+                                                ?.filter { it.type == "TEXT" || it.type == "LATEX" }
+                                                ?.joinToString("\n") { it.data }
+                                                .orEmpty()
+                                            return text.ifBlank { "(no text)" }
+                                        }
+                                        Text(
+                                            "Front: " + faceText(1),
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            "Back: " + faceText(2),
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        val media = c.faces.flatMap { f ->
+                                            val side = if (f.number == 1) "front" else "back"
+                                            f.items.mapNotNull { item ->
+                                                when (item.type) {
+                                                    "IMAGE" -> "$side image: ${item.data}"
+                                                    "AUDIO" -> "$side audio: ${item.data}"
+                                                    else -> null
+                                                }
+                                            }
+                                        }
+                                        if (media.isNotEmpty()) {
+                                            Text(media.joinToString("  ·  "), style = MaterialTheme.typography.labelSmall)
+                                        }
+                                    } else {
+                                        c.faces.forEach { f ->
+                                            val texts = f.items
+                                                .filter { it.type == "TEXT" || it.type == "LATEX" }
+                                                .joinToString(" · ") {
+                                                    if (it.type == "LATEX") "\$\$" + it.data + "\$\$" else it.data
+                                                }
+                                            Text(
+                                                "Face ${f.number}: " + texts.ifBlank { "(no text)" },
+                                                maxLines = 3,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val bits = ArrayList<String>()
+                                            val pictures = f.items.count { it.type == "IMAGE" }
+                                            val recordings = f.items.count { it.type == "AUDIO" }
+                                            val ink = f.items.count { it.type == "INK" }
+                                            if (pictures > 0) bits.add("$pictures picture${if (pictures == 1) "" else "s"}")
+                                            if (recordings > 0) bits.add("$recordings recording${if (recordings == 1) "" else "s"}")
+                                            if (ink > 0) bits.add(if (ink == 1) "handwriting" else "$ink handwriting")
+                                            if (bits.isNotEmpty()) {
+                                                Text(bits.joinToString(" · "), style = MaterialTheme.typography.labelSmall)
+                                            }
+                                        }
+                                        if (c.tags.isNotBlank()) {
+                                            Text("Tags: ${c.tags}", style = MaterialTheme.typography.labelSmall)
+                                        }
                                     }
                                 }
                             }

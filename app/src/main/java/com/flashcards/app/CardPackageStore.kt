@@ -84,7 +84,7 @@ object CardPackageStore {
                     val dao = db.dao()
                     for (sc in scan.cards) {
                         val newItems = CardPackage.itemsFor(sc.card, stored) ?: continue
-                        val cid = dao.insertCard(Flashcard(deckId = deckId))
+                        val cid = dao.insertCard(Flashcard(deckId = deckId, tags = sc.card.tags))
                         dao.insertItems(newItems.map {
                             Item(cardId = cid, face = it.face, pos = it.pos, type = it.type, data = it.data)
                         })
@@ -105,18 +105,24 @@ object CardPackageStore {
     }
 
     /**
-     * Export the given cards as a ZIP card package (cards.csv + media/).
-     * Media entries use the app's stored file names (unique UUID names).
+     * Export the given cards as a lossless ZIP card package (cards.csv + media/).
+     * Every item is written (all faces, text, formulas, pictures, recordings, handwriting)
+     * plus the cards' tags. Media entries use the app's stored file names (unique UUID names).
      */
     suspend fun export(ctx: Context, db: Db, cardIds: List<Long>, uri: Uri): String = withContext(Dispatchers.IO) {
         val dao = db.dao()
         val ids = cardIds.distinct().sorted()
         val items = ids.chunked(500).flatMap { dao.itemsOf(it) }
         val byCard = items.groupBy { it.cardId }
+        val tags = if (ids.isEmpty()) emptyMap() else dao.tagsOf(ids).associate { it.id to it.tags }
         val sources = ids.map { id ->
-            CardPackage.SourceCard(id, (byCard[id] ?: emptyList()).map {
-                CardPackage.SourceItem(it.face, it.pos, it.type, it.data)
-            })
+            CardPackage.SourceCard(
+                id,
+                (byCard[id] ?: emptyList()).map {
+                    CardPackage.SourceItem(it.face, it.pos, it.type, it.data)
+                },
+                tags[id] ?: ""
+            )
         }
 
         fun fileFor(kind: String, name: String): File =
@@ -149,9 +155,14 @@ object CardPackageStore {
 
         val parts = ArrayList<String>()
         val n = plan.cards.size
-        parts.add("Exported $n card${if (n == 1) "" else "s"} as ZIP (cards.csv + media)")
-        if (plan.skippedCards > 0) parts.add("${plan.skippedCards} card(s) skipped (need content on front and back)")
-        if (plan.skippedItems > 0) parts.add("${plan.skippedItems} extra/missing item(s) left out")
+        val itemCount = plan.cards.sumOf { c -> c.faces.sumOf { it.items.size } }
+        val mediaCount = plan.media.size
+        parts.add(
+            "Exported $n card${if (n == 1) "" else "s"} as ZIP (cards.csv + media): " +
+                "$itemCount item${if (itemCount == 1) "" else "s"}, $mediaCount media file${if (mediaCount == 1) "" else "s"}"
+        )
+        if (plan.skippedCards > 0) parts.add("${plan.skippedCards} empty card(s) skipped")
+        if (plan.skippedItems > 0) parts.add("${plan.skippedItems} item(s) skipped (missing file or unknown type)")
         if (writeMissing > 0) parts.add("$writeMissing media file(s) missing")
         parts.joinToString(". ")
     }
