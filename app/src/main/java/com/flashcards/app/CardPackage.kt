@@ -415,14 +415,12 @@ object CardPackage {
                 }
             } else {
                 val numbers = presentFaces.map { it.number }
-                if (numbers != (1..numbers.size).toList()) {
-                    val firstMissing = (1..5).first { it !in numbers }
-                    val hasAfter = numbers.any { it > firstMissing }
-                    if (firstMissing == 1 || hasAfter) {
-                        issues.add("Faces must be filled in order from Face 1 with no gaps (Face $firstMissing is empty)")
-                    } else {
-                        issues.add("Card needs at least 2 faces")
-                    }
+                val top = numbers.maxOrNull() ?: 0
+                val firstMissing = (1..top).firstOrNull { it !in numbers }
+                if (firstMissing != null) {
+                    issues.add("Faces must be filled in order from Face 1 with no gaps (Face $firstMissing is empty)")
+                } else if (numbers.size < 2) {
+                    issues.add("Card needs at least 2 faces")
                 }
             }
 

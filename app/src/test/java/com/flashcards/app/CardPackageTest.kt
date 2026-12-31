@@ -487,7 +487,11 @@ class CardPackageTest {
             plan.cards[2].faces
         )
         assertEquals(
-            listOf(CardPackage.ExportMedia("IMAGE", "one.png"), CardPackage.ExportMedia("AUDIO", "a.mp3")),
+            listOf(
+                CardPackage.ExportMedia("IMAGE", "one.png"),
+                CardPackage.ExportMedia("IMAGE", "two.png"),
+                CardPackage.ExportMedia("AUDIO", "a.mp3")
+            ),
             plan.media
         )
         assertEquals(1, plan.skippedCards)
